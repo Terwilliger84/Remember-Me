@@ -15,7 +15,8 @@ enum class TimerUnit(val label: String) {
     DAYS("Tage"),
     WEEKS("Wochen"),
     MONTHS("Monate"),
-    YEARS("Jahre")
+    YEARS("Jahre"),
+    ONCE("Einmalig")
 }
 
 enum class MessageDirection {
@@ -335,7 +336,13 @@ object ContactResolver {
     }
 
     fun nextTimerDate(person: PersonEntity, today: LocalDate = LocalDate.now()): LocalDate? {
-        if (!person.timerEnabled || person.timerInterval <= 0) return null
+        if (!person.timerEnabled) return null
+        if (person.timerUnit.equals(TimerUnit.ONCE.name, ignoreCase = true)) {
+            return person.lastContactedIso?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            }
+        }
+        if (person.timerInterval <= 0) return null
         val base = person.lastContactedIso?.let {
             runCatching { LocalDate.parse(it) }.getOrNull()
         } ?: today
@@ -344,6 +351,7 @@ object ContactResolver {
             TimerUnit.WEEKS -> base.plusWeeks(person.timerInterval.toLong())
             TimerUnit.MONTHS -> base.plusMonths(person.timerInterval.toLong())
             TimerUnit.YEARS -> base.plusYears(person.timerInterval.toLong())
+            TimerUnit.ONCE -> base
         }
     }
 }

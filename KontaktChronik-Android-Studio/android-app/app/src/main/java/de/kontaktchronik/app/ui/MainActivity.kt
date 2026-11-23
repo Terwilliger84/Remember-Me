@@ -2222,13 +2222,15 @@ fun buildOverviewTimelineItems(
             }
         }
 
-        // 3. Wiederkehrender Melde-Timer (zeigt fälligen Termin + nächste Wiederholungen)
+        // 3. Melde-Timer (wiederkehrend oder einmaliger Termin)
         if (person.timerEnabled) {
             val firstTimer = ContactResolver.nextTimerDate(person, today)
             if (firstTimer != null) {
+                val isOneTimeTimer = person.timerUnit.equals(TimerUnit.ONCE.name, ignoreCase = true)
                 val rhythmStr = formatRhythmTextDe(person.timerInterval, person.timerUnit)
                 var curTimer: LocalDate = firstTimer
-                for (occIdx in 0 until 5) {
+                val maxOcc = if (isOneTimeTimer) 1 else 5
+                for (occIdx in 0 until maxOcc) {
                     val rawDiff = ChronoUnit.DAYS.between(today, curTimer)
                     if (occIdx > 0 && rawDiff > 90L) break
                     hasAnyDatedEntry = true
@@ -2248,10 +2250,15 @@ fun buildOverviewTimelineItems(
                         pillText = pill,
                         isUrgent = rawDiff <= 0L,
                         isSoon = rawDiff in 1L..7L,
-                        isRecurring = true,
-                        primaryLine = "⏳ Melde-Timer (alle $rhythmStr)  •  $dateStr",
-                        popupReason = "Melde-Timer"
+                        isRecurring = !isOneTimeTimer,
+                        primaryLine = if (isOneTimeTimer) {
+                            "📅 Einmaliger Termin  •  $dateStr"
+                        } else {
+                            "⏳ Melde-Timer (alle $rhythmStr)  •  $dateStr"
+                        },
+                        popupReason = if (isOneTimeTimer) "Termin" else "Melde-Timer"
                     )
+                    if (isOneTimeTimer) break
                     val baseForNext = if (curTimer.isBefore(today)) today else curTimer
                     curTimer = addIntervalToIsoDate(baseForNext, person.timerInterval, person.timerUnit)
                 }
@@ -3690,7 +3697,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.64",
+                "Remember Me v1.0.65",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4190,6 +4197,7 @@ fun KontaktChronikApp(
                                         }
                                 ) {
                                     Text(formatLastNameFirst(p.name), color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    val isOneTime = p.timerUnit.equals(TimerUnit.ONCE.name, ignoreCase = true)
                                     val unitDe = when (p.timerUnit.uppercase()) {
                                         "DAYS" -> "T"
                                         "WEEKS" -> "Wo."
@@ -4197,8 +4205,14 @@ fun KontaktChronikApp(
                                         "YEARS" -> "J."
                                         else -> p.timerUnit
                                     }
+                                    val prefix = if (isOneTime) "📅 Einmalig" else "Alle ${p.timerInterval} $unitDe"
+                                    val dueLabel = when {
+                                        diff < 0L -> "Überfällig ($nextTimerStr)"
+                                        diff == 0L -> "Heute ($nextTimerStr)"
+                                        else -> "in ${diff}T ($nextTimerStr)"
+                                    }
                                     Text(
-                                        "Alle ${p.timerInterval} $unitDe • " + (if (diff <= 0L) "Fällig ($nextTimerStr)" else "in ${diff}T ($nextTimerStr)"),
+                                        "$prefix • $dueLabel",
                                         color = if (diff <= 0L) WarnAmber else TextSecondary,
                                         fontSize = 11.5.sp,
                                         maxLines = 1,
@@ -4773,7 +4787,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.64")
+                put("version", "1.0.65")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -5599,8 +5613,12 @@ fun KontaktChronikApp(
         var intervalText by remember(editingTimerPerson) {
             mutableStateOf((initialTarget?.timerInterval?.takeIf { it > 0 } ?: 14).toString())
         }
+        var isOneTimeMode by remember(editingTimerPerson) {
+            mutableStateOf(initialTarget?.timerUnit.equals(TimerUnit.ONCE.name, ignoreCase = true))
+        }
         var unitVal by remember(editingTimerPerson) {
-            mutableStateOf(initialTarget?.timerUnit?.ifBlank { TimerUnit.DAYS.name } ?: TimerUnit.DAYS.name)
+            val raw = initialTarget?.timerUnit?.ifBlank { TimerUnit.DAYS.name } ?: TimerUnit.DAYS.name
+            mutableStateOf(if (raw.equals(TimerUnit.ONCE.name, ignoreCase = true)) TimerUnit.DAYS.name else raw)
         }
         var unitDropdownExpanded by remember { mutableStateOf(false) }
         var startDateText by remember(editingTimerPerson) {
@@ -5623,12 +5641,13 @@ fun KontaktChronikApp(
             val iso = normalizeDateInputToIso(startDateText)
             if (iso.isNotBlank() && !iso.startsWith("--")) LocalDate.parse(iso) else LocalDate.now()
         }.getOrElse { LocalDate.now() }
-        val previewNextDate = addIntervalToIsoDate(parsedBaseDate, parsedInterval, unitVal)
+        val previewNextDate = if (isOneTimeMode) parsedBaseDate else addIntervalToIsoDate(parsedBaseDate, parsedInterval, unitVal)
         val previewNextFormatted = formatIsoToDdMmYyyy(previewNextDate.toString())
 
         fun saveTimerEntry() {
             scope.launch {
-                val cleanInterval = intervalText.toIntOrNull()?.coerceAtLeast(1) ?: 14
+                val cleanInterval = if (isOneTimeMode) 1 else (intervalText.toIntOrNull()?.coerceAtLeast(1) ?: 14)
+                val cleanUnit = if (isOneTimeMode) TimerUnit.ONCE.name else unitVal
                 val cleanBaseIso = normalizeDateInputToIso(startDateText)
                     .takeIf { it.isNotBlank() && !it.startsWith("--") }
                     ?: LocalDate.now().toString()
@@ -5648,7 +5667,7 @@ fun KontaktChronikApp(
                             notes = timerNote.trim(),
                             timerEnabled = true,
                             timerInterval = cleanInterval,
-                            timerUnit = unitVal,
+                            timerUnit = cleanUnit,
                             lastContactedIso = cleanBaseIso
                         )
                         val createdCid = if (hasWrite) {
@@ -5672,7 +5691,7 @@ fun KontaktChronikApp(
                         var updatedTarget = target.copy(
                             timerEnabled = true,
                             timerInterval = cleanInterval,
-                            timerUnit = unitVal,
+                            timerUnit = cleanUnit,
                             lastContactedIso = cleanBaseIso,
                             notes = newNotes
                         )
@@ -5785,8 +5804,10 @@ fun KontaktChronikApp(
                             selectedPersonId = selectedContactId.takeIf { it > 0L },
                             onSelectPerson = { p ->
                                 selectedContactId = p.id
+                                isOneTimeMode = p.timerUnit.equals(TimerUnit.ONCE.name, ignoreCase = true)
                                 intervalText = (p.timerInterval.takeIf { it > 0 } ?: 14).toString()
-                                unitVal = p.timerUnit.ifBlank { TimerUnit.DAYS.name }
+                                val rawU = p.timerUnit.ifBlank { TimerUnit.DAYS.name }
+                                unitVal = if (rawU.equals(TimerUnit.ONCE.name, ignoreCase = true)) TimerUnit.DAYS.name else rawU
                                 startDateText = formatIsoToDdMmYyyy(
                                     p.lastContactedIso?.takeIf { it.isNotBlank() } ?: LocalDate.now().toString()
                                 )
@@ -5798,99 +5819,118 @@ fun KontaktChronikApp(
                         )
                     }
 
-                    Text(
-                        text = "Schnellwahl für Melde-Rhythmus:",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    val timerPresets = listOf(
-                        Triple("7 Tage", "7", "DAYS"),
-                        Triple("14 Tage", "14", "DAYS"),
-                        Triple("1 Monat", "1", "MONTHS"),
-                        Triple("3 Monate", "3", "MONTHS"),
-                        Triple("6 Monate", "6", "MONTHS"),
-                        Triple("1 Jahr", "1", "YEARS")
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(timerPresets) { (label, countStr, uCode) ->
-                            val isSelected = intervalText == countStr && unitVal == uCode
-                            CompactButton(if (isSelected) "✓ $label" else label) {
-                                intervalText = countStr
-                                unitVal = uCode
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            CompactButton(if (!isOneTimeMode) "✓ 🔁 Wiederkehrend" else "🔁 Wiederkehrend") {
+                                isOneTimeMode = false
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            CompactButton(if (isOneTimeMode) "✓ 📅 Einmalig" else "📅 Einmalig") {
+                                isOneTimeMode = true
                             }
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = intervalText,
-                            onValueChange = { intervalText = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Intervall (Zahl)") },
-                            modifier = Modifier.weight(0.9f),
-                            singleLine = true
+                    if (!isOneTimeMode) {
+                        Text(
+                            text = "Schnellwahl für Melde-Rhythmus:",
+                            color = TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Column(modifier = Modifier.weight(1.1f)) {
-                            Text("Einheit", color = TextSecondary, fontSize = 11.sp)
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Box {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(BgSlate, RoundedCornerShape(6.dp))
-                                        .border(1.dp, BorderSlate, RoundedCornerShape(6.dp))
-                                        .clickable { unitDropdownExpanded = true }
-                                        .padding(horizontal = 10.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(selectedUnitLabel, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                    Text("▼", color = AccentSteel, fontSize = 11.sp)
+                        val timerPresets = listOf(
+                            Triple("7 Tage", "7", "DAYS"),
+                            Triple("14 Tage", "14", "DAYS"),
+                            Triple("1 Monat", "1", "MONTHS"),
+                            Triple("3 Monate", "3", "MONTHS"),
+                            Triple("6 Monate", "6", "MONTHS"),
+                            Triple("1 Jahr", "1", "YEARS")
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(timerPresets) { (label, countStr, uCode) ->
+                                val isSelected = intervalText == countStr && unitVal == uCode
+                                CompactButton(if (isSelected) "✓ $label" else label) {
+                                    intervalText = countStr
+                                    unitVal = uCode
                                 }
-                                DropdownMenu(
-                                    expanded = unitDropdownExpanded,
-                                    onDismissRequest = { unitDropdownExpanded = false },
-                                    modifier = Modifier.background(CardSlate)
-                                ) {
-                                    Column(modifier = Modifier.width(210.dp)) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(BgSlate)
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                "✓ $selectedUnitLabel",
-                                                color = AccentSteel,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            CompactButton("✓ Bestätigen") {
-                                                unitDropdownExpanded = false
-                                            }
-                                        }
-                                        HorizontalDivider(color = BorderSlate)
-                                        timerUnitOptions.forEach { (uCode, uLabel) ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        uLabel,
-                                                        color = if (uCode == unitVal) AccentSteel else TextPrimary,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = if (uCode == unitVal) FontWeight.Bold else FontWeight.Normal
-                                                    )
-                                                },
-                                                onClick = {
-                                                    unitVal = uCode
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = intervalText,
+                                onValueChange = { intervalText = it.filter { ch -> ch.isDigit() } },
+                                label = { Text("Intervall (Zahl)") },
+                                modifier = Modifier.weight(0.9f),
+                                singleLine = true
+                            )
+                            Column(modifier = Modifier.weight(1.1f)) {
+                                Text("Einheit", color = TextSecondary, fontSize = 11.sp)
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Box {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(BgSlate, RoundedCornerShape(6.dp))
+                                            .border(1.dp, BorderSlate, RoundedCornerShape(6.dp))
+                                            .clickable { unitDropdownExpanded = true }
+                                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(selectedUnitLabel, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                        Text("▼", color = AccentSteel, fontSize = 11.sp)
+                                    }
+                                    DropdownMenu(
+                                        expanded = unitDropdownExpanded,
+                                        onDismissRequest = { unitDropdownExpanded = false },
+                                        modifier = Modifier.background(CardSlate)
+                                    ) {
+                                        Column(modifier = Modifier.width(210.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(BgSlate)
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    "✓ $selectedUnitLabel",
+                                                    color = AccentSteel,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                CompactButton("✓ Bestätigen") {
                                                     unitDropdownExpanded = false
                                                 }
-                                            )
+                                            }
+                                            HorizontalDivider(color = BorderSlate)
+                                            timerUnitOptions.forEach { (uCode, uLabel) ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            uLabel,
+                                                            color = if (uCode == unitVal) AccentSteel else TextPrimary,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (uCode == unitVal) FontWeight.Bold else FontWeight.Normal
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        unitVal = uCode
+                                                        unitDropdownExpanded = false
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -5901,7 +5941,7 @@ fun KontaktChronikApp(
                     DateInputWithCalendar(
                         value = startDateText,
                         onValueChange = { startDateText = it },
-                        label = "Startdatum / Letzter Kontakt (TT.MM.JJJJ)"
+                        label = if (isOneTimeMode) "Termin-Datum (TT.MM.JJJJ)" else "Startdatum / Letzter Kontakt (TT.MM.JJJJ)"
                     )
 
                     Box(
@@ -5912,7 +5952,11 @@ fun KontaktChronikApp(
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "📅 Nächster Melde-Timer: $previewNextFormatted (🔁 Alle ${formatRhythmTextDe(parsedInterval, unitVal)})",
+                            text = if (isOneTimeMode) {
+                                "📅 Einmaliger Termin am: $previewNextFormatted"
+                            } else {
+                                "📅 Nächster Melde-Timer: $previewNextFormatted (🔁 Alle ${formatRhythmTextDe(parsedInterval, unitVal)})"
+                            },
                             color = TreeGreen,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -7212,7 +7256,13 @@ fun KontaktChronikApp(
                 RememberMeWidgetUpdater.updateAllAsync(context)
             }
             scope.launch {
-                db.updatePerson(p.copy(lastContactedIso = LocalDate.now().toString()))
+                val finishOneTime = !isOngoingBday && p.timerEnabled && p.timerUnit.equals(TimerUnit.ONCE.name, ignoreCase = true)
+                db.updatePerson(
+                    p.copy(
+                        lastContactedIso = LocalDate.now().toString(),
+                        timerEnabled = if (finishOneTime) false else p.timerEnabled
+                    )
+                )
             }
             launchAction()
         }
@@ -7525,7 +7575,13 @@ fun KontaktChronikApp(
                     } else {
                         CompactButton("✓ Gemeldet") {
                             scope.launch {
-                                db.updatePerson(p.copy(lastContactedIso = LocalDate.now().toString()))
+                                val finishOneTime = p.timerEnabled && p.timerUnit.equals(TimerUnit.ONCE.name, ignoreCase = true)
+                                db.updatePerson(
+                                    p.copy(
+                                        lastContactedIso = LocalDate.now().toString(),
+                                        timerEnabled = if (finishOneTime) false else p.timerEnabled
+                                    )
+                                )
                                 popupPerson = null
                             }
                         }

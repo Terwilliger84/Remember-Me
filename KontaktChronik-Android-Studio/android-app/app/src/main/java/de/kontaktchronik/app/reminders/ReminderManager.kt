@@ -519,11 +519,18 @@ class DailyReminderWorker(
         for (person in persons) {
             if (person.isHidden || hiddenIds.contains(person.id)) continue
 
-            // 2. Melde-Timer prüfen
+            // 2. Melde-Timer prüfen (wiederkehrend & einmalige Termine)
             val nextTimer = ContactResolver.nextTimerDate(person, today)
             if (nextTimer != null && !nextTimer.isAfter(today)) {
-                val unitDe = runCatching { TimerUnit.valueOf(person.timerUnit).label }.getOrDefault("Tage")
-                showPopupNotification(person.id, person.name, "Melde-Timer fällig (${person.timerInterval} $unitDe)")
+                val isOnce = person.timerUnit.equals(TimerUnit.ONCE.name, ignoreCase = true)
+                val bodyText = if (isOnce) {
+                    val noteSuffix = person.notes.trim().takeIf { it.isNotBlank() }?.let { ": ${it.take(50)}" }.orEmpty()
+                    "Einmaliger Termin fällig$noteSuffix"
+                } else {
+                    val unitDe = runCatching { TimerUnit.valueOf(person.timerUnit).label }.getOrDefault("Tage")
+                    "Melde-Timer fällig (${person.timerInterval} $unitDe)"
+                }
+                showPopupNotification(person.id, person.name, bodyText)
             }
         }
 
