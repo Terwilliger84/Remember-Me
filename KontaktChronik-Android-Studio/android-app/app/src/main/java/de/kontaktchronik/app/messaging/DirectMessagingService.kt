@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import de.kontaktchronik.app.R
 import de.kontaktchronik.app.data.KontaktChronikDao
 import de.kontaktchronik.app.model.BirthdayCongratulationTracker
 import de.kontaktchronik.app.model.DirectMessageEntity
@@ -177,7 +178,8 @@ class DirectMessagingService(
         )
 
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setSmallIcon(R.drawable.ic_notif_reminder)
+            .setColor(0xFF38BDF8.toInt())
             .setContentTitle("Nachricht von ${sender.name}")
             .setContentText(reason)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

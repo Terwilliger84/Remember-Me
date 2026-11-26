@@ -24,6 +24,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import de.kontaktchronik.app.R
 import de.kontaktchronik.app.data.AppDatabase
 import de.kontaktchronik.app.model.BirthdayCongratulationTracker
 import de.kontaktchronik.app.model.ContactResolver
@@ -444,7 +445,8 @@ object BirthdayNotificationHelper {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_BIRTHDAY_POPUP)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notif_birthday)
+            .setColor(0xFFF59E0B.toInt())
             .setContentTitle(titleText)
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText).setBigContentTitle(titleText))
@@ -609,7 +611,8 @@ class DailyReminderWorker(
         )
 
         val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notif_reminder)
+            .setColor(0xFF38BDF8.toInt())
             .setContentTitle(title)
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
