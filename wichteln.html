@@ -1254,7 +1254,7 @@
 
       if (sorted.length === 0) {
         return toSanta
-          ? `<div style="color:var(--muted); font-size:14px; text-align:center; padding:10px 6px;">Noch keine Frage von deinem geheimen Wichtel. Sobald er dir schreibt, erscheint sie hier und du kannst direkt antworten.</div>`
+          ? `<div style="color:var(--muted); font-size:14px; text-align:center; padding:10px 6px;">Noch keine Nachrichten. Du kannst deinem geheimen Wichtel hier anonym schreiben – seine Fragen und deine Antworten erscheinen ebenfalls hier.</div>`
           : `<div style="color:var(--muted); font-size:14px; text-align:center; padding:10px 6px;">Noch keine Nachrichten. Schreibe ${esc(targetFirst)} hier anonym eine Frage!</div>`;
       }
 
@@ -1429,7 +1429,7 @@
       const hasIncomingFromSanta = incomingFromSanta.length > 0;
       const hasAnyChatMsgs = state.outMessages.length > 0 || hasIncomingFromSanta;
       const toSantaTab = state.chatDirection === "toSanta";
-      const canReply = !toSantaTab || hasIncomingFromSanta;
+      const canReply = true;
       const unifiedChatHtml = `
         <div class="card ${hasAnyChatMsgs ? "highlight-alert" : ""}" style="display:flex; flex-direction:column; gap:8px;">
           <div class="title-row">
@@ -1444,7 +1444,7 @@
           </div>
           ${renderUnifiedChatBubbles(targetFirstName)}
           <div class="chat-compose-row">
-            <input id="chat-input" type="text" class="chat-input" ${canReply ? "" : "disabled"} placeholder="${toSantaTab ? (canReply ? "Antwort an deinen Wichtel…" : "Warte auf eine Frage…") : `Nachricht an ${esc(targetFirstName)}…`}" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage();}" />
+            <input id="chat-input" type="text" class="chat-input" ${canReply ? "" : "disabled"} placeholder="${toSantaTab ? "Nachricht an deinen Wichtel…" : `Nachricht an ${esc(targetFirstName)}…`}" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage();}" />
             <button type="button" class="chat-send-btn" ${canReply ? "" : "disabled"} onclick="sendChatMessage()" aria-label="Senden">➤</button>
           </div>
         </div>
