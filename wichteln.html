@@ -399,7 +399,7 @@
       <div style="font-weight:800; font-size:18px;">Wichtel-Seite wird geöffnet…</div>
     </div>
   </div>
-  <div style="text-align:center; font-size:11px; color:#64748b; padding:6px 0 18px;">Wichtel-Portal v1.0.67</div>
+  <div style="text-align:center; font-size:11px; color:#64748b; padding:6px 0 18px;">Wichtel-Portal v1.0.68</div>
   <div id="toast-root"></div>
   <div id="info-root"></div>
 
@@ -1019,24 +1019,18 @@
       });
     }
 
-    function setChatDirection(dir) {
-      state.chatDirection = dir === "toSanta" ? "toSanta" : "toTarget";
-      state.chatDirectionTouched = true;
-      renderPreservingInputs();
-      const inp = document.getElementById("chat-input");
-      if (inp) inp.focus();
-    }
-
     function scrollUnifiedChatToBottom() {
-      const list = document.getElementById("unified-chat-list");
-      if (list) list.scrollTop = list.scrollHeight;
+      for (const id of ["chat-list-toTarget", "chat-list-toSanta"]) {
+        const list = document.getElementById(id);
+        if (list) list.scrollTop = list.scrollHeight;
+      }
     }
 
     async function sendChatMessage(direction) {
       // direction: "toTarget" (ich als Wichtel an meine gezogene Person) | "toSanta" (ich an meinen geheimen Wichtel)
-      const dir = direction || state.chatDirection || "toTarget";
+      const dir = direction === "toSanta" ? "toSanta" : "toTarget";
       const isToTarget = dir === "toTarget";
-      const inp = document.getElementById("chat-input");
+      const inp = document.getElementById(`chat-input-${dir}`);
       if (!inp || !state.assignment) return;
       const text = inp.value.trim();
       if (!text) {
@@ -1124,7 +1118,7 @@
     }
 
     function renderPreservingInputs() {
-      const ids = ["w-text", "w-url", "w-nogos", "w-addr", "chat-input"];
+      const ids = ["w-text", "w-url", "w-nogos", "w-addr", "chat-input-toTarget", "chat-input-toSanta"];
       const savedVals = {};
       const activeId = document.activeElement ? document.activeElement.id : "";
       for (const id of ids) {
@@ -1135,7 +1129,7 @@
       render();
       for (const [id, val] of Object.entries(savedVals)) {
         const nextEl = document.getElementById(id);
-        if (nextEl && val !== undefined && (id === "chat-input" || activeId === id)) {
+        if (nextEl && val !== undefined && (id.startsWith("chat-input") || activeId === id)) {
           nextEl.value = val;
         }
       }
@@ -1246,8 +1240,7 @@
       return "";
     }
 
-    function renderUnifiedChatBubbles(targetFirst) {
-      const toSanta = state.chatDirection === "toSanta";
+    function renderUnifiedChatBubbles(targetFirst, toSanta) {
       const msgs = toSanta
         ? (state.inMessages || [])
         : (state.outMessages || []);
@@ -1260,7 +1253,7 @@
       }
 
       return `
-        <div id="unified-chat-list" class="msg-list">
+        <div id="chat-list-${toSanta ? "toSanta" : "toTarget"}" class="msg-list">
           ${sorted.map(m => {
             // toSanta-Tab: "TARGET" = ich (Antwort), "SANTA" = mein anonymer Wichtel
             // toTarget-Tab: "SANTA" = ich, "TARGET" = die Person, die ich beschenke
@@ -1425,28 +1418,36 @@
         </div>
       `;
 
-      // Zwei getrennte Chat-Tabs: an meinen Beschenkten | von/an meinen geheimen Wichtel
+      // Zwei getrennte Chat-Kästen untereinander: 1) an meine gezogene Person, 2) mein geheimer Wichtel
       const incomingFromSanta = (state.inMessages || []).filter(m => m.fromRole === "SANTA");
       const hasIncomingFromSanta = incomingFromSanta.length > 0;
-      const hasAnyChatMsgs = state.outMessages.length > 0 || hasIncomingFromSanta;
-      const toSantaTab = state.chatDirection === "toSanta";
-      const canReply = true;
       const unifiedChatHtml = `
-        <div class="card ${hasAnyChatMsgs ? "highlight-alert" : ""}" style="display:flex; flex-direction:column; gap:8px;">
+        <div class="card ${state.outMessages.length > 0 ? "highlight-alert" : ""}" style="display:flex; flex-direction:column; gap:8px;">
           <div class="title-row">
             <div class="title-left">
-              <div class="section-title">💬 Wichtel-Chat</div>
-              ${infoBtn("unified_chat", "Anonymer Wichtel-Chat", `Oben wählst du den Chat: „An ${targetFirstName}“ ist die Person, die du beschenkst. „Mein Wichtel“ ist die Person, die dich gezogen hat – dort siehst du ihre anonymen Fragen zu deinem Geschenk und kannst antworten.`)}
+              <div class="section-title">🎁 Chat mit ${esc(targetFirstName)}</div>
+              ${infoBtn("unified_chat", "Chat mit deiner gezogenen Person", `Hier schreibst du ${targetFirstName} anonym Fragen zum Geschenk. Deine Nachrichten stehen rechts, die Antworten links.`)}
             </div>
           </div>
-          <div class="chat-target-bar">
-            <button type="button" class="chat-pill ${!toSantaTab ? "active-target" : ""}" onclick="setChatDirection('toTarget')">🎁 An ${esc(targetFirstName)}</button>
-            <button type="button" class="chat-pill ${toSantaTab ? "active-santa" : ""}" onclick="setChatDirection('toSanta')">🕵️ Mein Wichtel${hasIncomingFromSanta ? ` (${incomingFromSanta.length})` : ""}</button>
-          </div>
-          ${renderUnifiedChatBubbles(targetFirstName)}
+          ${renderUnifiedChatBubbles(targetFirstName, false)}
           <div class="chat-compose-row">
-            <input id="chat-input" type="text" class="chat-input" ${canReply ? "" : "disabled"} placeholder="${toSantaTab ? "Nachricht an deinen Wichtel…" : `Nachricht an ${esc(targetFirstName)}…`}" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage();}" />
-            <button type="button" class="chat-send-btn" ${canReply ? "" : "disabled"} onclick="sendChatMessage()" aria-label="Senden">➤</button>
+            <input id="chat-input-toTarget" type="text" class="chat-input" placeholder="Nachricht an ${esc(targetFirstName)}…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage('toTarget');}" />
+            <button type="button" class="chat-send-btn" onclick="sendChatMessage('toTarget')" aria-label="Senden">➤</button>
+          </div>
+        </div>
+      `;
+      const santaChatHtml = `
+        <div class="card ${hasIncomingFromSanta ? "highlight-alert" : ""}" style="display:flex; flex-direction:column; gap:8px; border-color:var(--gold);">
+          <div class="title-row">
+            <div class="title-left">
+              <div class="section-title">🕵️ Chat mit meinem Wichtel${hasIncomingFromSanta ? ` (${incomingFromSanta.length})` : ""}</div>
+              ${infoBtn("santa_chat", "Chat mit deinem geheimen Wichtel", "Das ist die Person, die dich gezogen hat. Hier siehst du ihre anonymen Fragen zu deinem Geschenk und kannst antworten oder selbst schreiben. Du erfährst nicht, wer es ist.")}
+            </div>
+          </div>
+          ${renderUnifiedChatBubbles(targetFirstName, true)}
+          <div class="chat-compose-row">
+            <input id="chat-input-toSanta" type="text" class="chat-input" placeholder="Nachricht an deinen Wichtel…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage('toSanta');}" />
+            <button type="button" class="chat-send-btn" onclick="sendChatMessage('toSanta')" aria-label="Senden">➤</button>
           </div>
         </div>
       `;
@@ -1518,6 +1519,7 @@
         renderPushNotificationBox() +
         drawnAndTargetWishHtml +
         unifiedChatHtml +
+        santaChatHtml +
         myOwnWishHtml +
         revealAllHtml +
         switchFooterHtml +
