@@ -3697,7 +3697,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.68",
+                "Remember Me v1.0.69",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4787,7 +4787,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.68")
+                put("version", "1.0.69")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -12019,12 +12019,13 @@ fun WichtelScreen(
     }
 
     var showRoundDropdown by remember { mutableStateOf(false) }
+    var showRoundMenu by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 6.dp),
+                .padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -12035,17 +12036,17 @@ fun WichtelScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(CardSlate, RoundedCornerShape(8.dp))
-                            .border(1.dp, AccentSteel, RoundedCornerShape(8.dp))
+                            .border(1.dp, BorderSlate, RoundedCornerShape(8.dp))
                             .clickable { showRoundDropdown = true }
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "🎄 ${activeGroup.groupName}",
+                            text = activeGroup.groupName,
                             color = TextPrimary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -12053,10 +12054,10 @@ fun WichtelScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "▼ (${groups.size})",
-                            color = AccentSteel,
+                            text = "▼ ${groups.size}",
+                            color = TextSecondary,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -12071,7 +12072,7 @@ fun WichtelScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = (if (isSel) "✓ " else "") + "🎄 ${g.groupName} (${g.participants.size})",
+                                        text = (if (isSel) "✓ " else "") + "${g.groupName} (${g.participants.size})",
                                         color = if (isSel) AccentSteel else TextPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
@@ -12087,28 +12088,19 @@ fun WichtelScreen(
                         }
                     }
                 }
-            } else if (activeGroup != null) {
-                Box(modifier = Modifier.weight(1f)) {
-                    CompactButton("✓ 🎄 ${activeGroup.groupName}") {
-                        selectedGroupId = activeGroup.id
-                    }
-                }
             } else {
-                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "Wichteln",
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            Spacer(modifier = Modifier.width(5.dp))
-            CompactButton("🌐 Portal") {
-                runCatching {
-                    val targetUrl = if (activeGroup != null && activeGroup.isDrawn && activeGroup.cloudRoundId.isNotBlank()) {
-                        WichtelCloudSync.buildGroupPortalUrl(activeGroup.cloudRoundId)
-                    } else {
-                        WichtelCloudSync.PORTAL_BASE_URL
-                    }
-                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(targetUrl)))
-                }
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            CompactButton("+ Neu") {
+            Spacer(modifier = Modifier.width(8.dp))
+            CompactButton("+ Neue Runde") {
                 isCreatingGroup = true
                 isReusingHistory = false
                 editingGroup = WichtelGroup(
@@ -12214,384 +12206,397 @@ fun WichtelScreen(
                 }
             } else {
                 item {
+                    val openedCount = activeGroup.participants.count { it.cloudOpened }
+                    val pushCount = activeGroup.participants.count { it.cloudHasPush }
+                    val wishCount = activeGroup.participants.count {
+                        it.cloudHasWishlist || it.wishText.isNotBlank() || it.wishlistUrl.isNotBlank() || it.extraWishUrls.isNotEmpty()
+                    }
+                    val sentCount = activeGroup.participants.count { it.notifiedVia.isNotBlank() }
+                    val phoneCount = activeGroup.participants.count {
+                        resolveMemberPhone(it).replace(Regex("[^0-9]"), "").length >= 6
+                    }
+                    val emailList = activeGroup.participants.mapNotNull { p ->
+                        resolveMemberEmail(p).takeIf { it.contains("@") }
+                    }.distinct()
+
+                    fun triggerSync() {
+                        if (activeGroup.cloudRoundId.isBlank()) {
+                            val upgraded = activeGroup.copy(
+                                cloudRoundId = WichtelCloudSync.generateRandomCode(10),
+                                participants = activeGroup.participants.mapIndexed { idx, p ->
+                                    p.copy(
+                                        cloudPid = if (p.cloudPid > 0) p.cloudPid else idx + 1,
+                                        directToken = p.directToken.ifBlank { WichtelCloudSync.generateRandomCode(12) }
+                                    )
+                                }
+                            )
+                            onSaveGroups(latestGroups.map { if (it.id == activeGroup.id) upgraded else it })
+                            publishDrawnGroupToCloud(upgraded)
+                        } else if (activeGroup.cloudSyncedAt.isBlank()) {
+                            publishDrawnGroupToCloud(activeGroup)
+                        } else {
+                            syncRoundLiveFromCloud(activeGroup, showBanner = true)
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(CardSlate, RoundedCornerShape(8.dp))
-                            .border(1.dp, AccentSteel, RoundedCornerShape(8.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .background(CardSlate, RoundedCornerShape(10.dp))
+                            .border(1.dp, BorderSlate, RoundedCornerShape(10.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        // Kopfzeile: Titel, schlichte Infos & ⋯-Menü für alle weiteren Aktionen
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        "🎄 ${activeGroup.groupName}",
-                                        color = TextPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    InfoHintIcon(
-                                        title = "Runden-Details",
-                                        text = "👑 Admin: ${activeGroup.adminName}\n🎭 Modus: ${activeGroup.motto}\n💶 Budget: ${activeGroup.budget.ifBlank { "—" }}\n📅 Auflösung: $revealDateFormatted\n⏰ Wecker: ${activeGroup.reminderDaysBefore}T vorher\n💑 Paar-Sperre: ${if (activeGroup.excludeCouples) "Aktiv" else "Aus"}\n🔄 Keine Wiederholung: ${if (activeGroup.excludeLastYear) "Aktiv (inkl. Historie)" else "Aus"}"
-                                    )
-                                }
                                 Text(
-                                    "👑 ${activeGroup.adminName}" +
-                                        (if (activeGroup.budget.isNotBlank()) " · 💶 ${activeGroup.budget}" else "") +
-                                        " · 📅 $revealDateFormatted",
+                                    text = activeGroup.groupName,
+                                    color = TextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(activeGroup.adminName)
+                                        if (activeGroup.budget.isNotBlank()) append(" · ${activeGroup.budget}")
+                                        append(" · $revealDateFormatted")
+                                    },
                                     color = TextSecondary,
-                                    fontSize = 11.sp,
+                                    fontSize = 11.5.sp,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                CompactButton("✏️") {
-                                    isCreatingGroup = false
-                                    isReusingHistory = false
-                                    editingGroup = activeGroup
-                                }
-                                CompactButton("🗑️") {
-                                    onConfirmDelete("Wichtelrunde „${activeGroup.groupName}“ wirklich löschen (inkl. Online-Portal-Daten)?") {
-                                        val roundToDelete = activeGroup.cloudRoundId
-                                        onSaveGroups(latestGroups.filter { it.id != activeGroup.id })
-                                        if (roundToDelete.isNotBlank()) {
-                                            scope.launch { WichtelCloudSync.deleteRoundFromCloud(roundToDelete) }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box {
+                                CompactButton("⋯") { showRoundMenu = true }
+                                DropdownMenu(
+                                    expanded = showRoundMenu,
+                                    onDismissRequest = { showRoundMenu = false },
+                                    modifier = Modifier.background(CardSlate)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Teilnehmer auswählen (${activeGroup.participants.size})", color = TextPrimary, fontSize = 13.sp) },
+                                        onClick = {
+                                            showRoundMenu = false
+                                            checklistGroup = activeGroup
                                         }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Runde bearbeiten", color = TextPrimary, fontSize = 13.sp) },
+                                        onClick = {
+                                            showRoundMenu = false
+                                            isCreatingGroup = false
+                                            isReusingHistory = false
+                                            editingGroup = activeGroup
+                                        }
+                                    )
+                                    if (activeGroup.isDrawn) {
+                                        DropdownMenuItem(
+                                            text = { Text("Status aktualisieren", color = TextPrimary, fontSize = 13.sp) },
+                                            onClick = {
+                                                showRoundMenu = false
+                                                triggerSync()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Gruppen-Link kopieren", color = TextPrimary, fontSize = 13.sp) },
+                                            onClick = {
+                                                showRoundMenu = false
+                                                val ready = ensureCloudPublishedForInvite(activeGroup)
+                                                val link = WichtelCloudSync.buildGroupPortalUrl(ready.cloudRoundId)
+                                                clipboardManager.setText(AnnotatedString(link))
+                                                cloudStatusBanner = "✓ Link kopiert"
+                                            }
+                                        )
+                                        if (phoneCount > 0) {
+                                            DropdownMenuItem(
+                                                text = { Text("SMS an alle ($phoneCount)", color = TextPrimary, fontSize = 13.sp) },
+                                                onClick = {
+                                                    showRoundMenu = false
+                                                    onConfirmDelete(
+                                                        "An alle $phoneCount Teilnehmer mit Telefonnummer automatisch eine persönliche Wichtel-SMS mit Direkt-Link senden?"
+                                                    ) {
+                                                        val hasPerm = ContextCompat.checkSelfPermission(
+                                                            context,
+                                                            Manifest.permission.SEND_SMS
+                                                        ) == PackageManager.PERMISSION_GRANTED
+                                                        if (hasPerm) {
+                                                            executeBulkAutoSms(activeGroup)
+                                                        } else {
+                                                            pendingSmsGroup = activeGroup
+                                                            smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        if (emailList.isNotEmpty()) {
+                                            DropdownMenuItem(
+                                                text = { Text("E-Mail an alle (${emailList.size})", color = TextPrimary, fontSize = 13.sp) },
+                                                onClick = {
+                                                    showRoundMenu = false
+                                                    val ready = ensureCloudPublishedForInvite(activeGroup)
+                                                    runCatching {
+                                                        val subj = "Unsere Wichtelrunde: ${ready.groupName}"
+                                                        val body = buildWhatsAppGroupPortalInvite(ready).replace("*", "")
+                                                        val uri = android.net.Uri.parse(
+                                                            "mailto:?bcc=${android.net.Uri.encode(emailList.joinToString(","))}&subject=${android.net.Uri.encode(subj)}&body=${android.net.Uri.encode(body)}"
+                                                        )
+                                                        context.startActivity(Intent(Intent.ACTION_SENDTO, uri))
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Erinnerung in Gruppe senden", color = TextPrimary, fontSize = 13.sp) },
+                                            onClick = {
+                                                showRoundMenu = false
+                                                runCatching {
+                                                    val portalPart = if (activeGroup.cloudRoundId.isNotBlank()) {
+                                                        "\nWunschzettel & Chat: ${WichtelCloudSync.buildGroupPortalUrl(activeGroup.cloudRoundId)}"
+                                                    } else ""
+                                                    val msg = "Erinnerung zur Wichtelrunde „${activeGroup.groupName}“: Bis zum $revealDateFormatted ist es nicht mehr weit – Budget: ${activeGroup.budget}.$portalPart"
+                                                    val url = "https://wa.me/?text=${android.net.Uri.encode(msg)}"
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                                }
+                                            }
+                                        )
+                                        HorizontalDivider(color = BorderSlate)
+                                        DropdownMenuItem(
+                                            text = { Text("Neu auslosen", color = TextPrimary, fontSize = 13.sp) },
+                                            onClick = {
+                                                showRoundMenu = false
+                                                onConfirmDelete("Wirklich komplett neu auslosen? Alle bisherigen Online-Lose & PINs dieser Runde werden ersetzt!") {
+                                                    rollGroup(activeGroup)
+                                                }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (revealed) "Auflösung verbergen" else "Runde auflösen", color = TextPrimary, fontSize = 13.sp) },
+                                            onClick = {
+                                                showRoundMenu = false
+                                                if (!revealed) {
+                                                    onConfirmDelete("ACHTUNG: Wenn du vorzeitig auflöst, werden alle geheimen Paarungen sichtbar! Wirklich auflösen?") {
+                                                        val toggled = activeGroup.copy(forceRevealed = true)
+                                                        onSaveGroups(latestGroups.map { if (it.id == activeGroup.id) toggled else it })
+                                                        archiveGroupToHistory(toggled)
+                                                        if (activeGroup.cloudRoundId.isNotBlank()) {
+                                                            scope.launch { WichtelCloudSync.updateForceRevealInCloud(activeGroup.cloudRoundId, true) }
+                                                        }
+                                                    }
+                                                } else {
+                                                    val toggled = activeGroup.copy(forceRevealed = false)
+                                                    onSaveGroups(latestGroups.map { if (it.id == activeGroup.id) toggled else it })
+                                                    if (activeGroup.cloudRoundId.isNotBlank()) {
+                                                        scope.launch { WichtelCloudSync.updateForceRevealInCloud(activeGroup.cloudRoundId, false) }
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Abschließen & Ergebnis teilen", color = TextPrimary, fontSize = 13.sp) },
+                                            onClick = {
+                                                showRoundMenu = false
+                                                val finishAction = {
+                                                    val revealedGroup = activeGroup.copy(forceRevealed = true)
+                                                    onSaveGroups(latestGroups.map { if (it.id == activeGroup.id) revealedGroup else it })
+                                                    if (activeGroup.cloudRoundId.isNotBlank()) {
+                                                        scope.launch { WichtelCloudSync.updateForceRevealInCloud(activeGroup.cloudRoundId, true) }
+                                                    }
+                                                    val entry = archiveGroupToHistory(revealedGroup)
+                                                    if (entry != null) shareHistoryEntry(entry)
+                                                }
+                                                if (!revealed) {
+                                                    onConfirmDelete("Runde jetzt auflösen, in der Historie speichern und Auflösung teilen?") { finishAction() }
+                                                } else {
+                                                    finishAction()
+                                                }
+                                            }
+                                        )
                                     }
+                                    HorizontalDivider(color = BorderSlate)
+                                    DropdownMenuItem(
+                                        text = { Text("Runde löschen", color = WarnAmber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
+                                        onClick = {
+                                            showRoundMenu = false
+                                            onConfirmDelete("Wichtelrunde „${activeGroup.groupName}“ wirklich löschen (inkl. Online-Portal-Daten)?") {
+                                                val roundToDelete = activeGroup.cloudRoundId
+                                                onSaveGroups(latestGroups.filter { it.id != activeGroup.id })
+                                                if (roundToDelete.isNotBlank()) {
+                                                    scope.launch { WichtelCloudSync.deleteRoundFromCloud(roundToDelete) }
+                                                }
+                                            }
+                                        }
+                                    )
                                 }
                             }
                         }
 
+                        // Schlichter Status-Bereich (keine verschachtelten bunten Boxen)
                         if (!activeGroup.isDrawn) {
+                            Text(
+                                text = "Noch nicht ausgelost · ${activeGroup.participants.size} Teilnehmer",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (activeGroup.participants.size < 2) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        PrimaryActionButton("Teilnehmer auswählen") {
+                                            checklistGroup = activeGroup
+                                        }
+                                    }
+                                } else {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        PrimaryActionButton("Jetzt auslosen") {
+                                            rollGroup(activeGroup)
+                                        }
+                                    }
+                                    CompactButton("Teilnehmer (${activeGroup.participants.size})") {
+                                        checklistGroup = activeGroup
+                                    }
+                                }
+                            }
+                        } else if (!revealed) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(BgSlate, RoundedCornerShape(6.dp))
-                                    .border(1.dp, AccentSteel, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    .background(BgSlate, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "🎲 Bereit (${activeGroup.participants.size} Teiln.)",
-                                    color = TextPrimary,
+                                    text = "$openedCount/${activeGroup.participants.size} geöffnet · $wishCount Wünsche · $pushCount Meldungen",
+                                    color = TextSecondary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isCloudBusy) "Lädt…" else "Aktualisieren",
+                                    color = AccentSteel,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                InfoHintIcon(
-                                    title = "Geheime Auslosung",
-                                    text = "Kreuze über „☑️ Teiln.“ alle Personen an und tippe auf „🎲 Auslosen“. Alle Lose werden automatisch verschlüsselt ins Online-Portal geladen – selbst du als Admin siehst nicht, wer wen gezogen hat!"
+                                    modifier = Modifier.clickable { triggerSync() }
                                 )
                             }
-                        } else if (!revealed) {
-                            val openedCount = activeGroup.participants.count { it.cloudOpened }
-                            val pushCount = activeGroup.participants.count { it.cloudHasPush }
-                            val wishCount = activeGroup.participants.count {
-                                it.cloudHasWishlist || it.wishText.isNotBlank() || it.wishlistUrl.isNotBlank() || it.extraWishUrls.isNotEmpty()
-                            }
-                            val sentCount = activeGroup.participants.count { it.notifiedVia.isNotBlank() }
-                            val phoneCount = activeGroup.participants.count {
-                                resolveMemberPhone(it).replace(Regex("[^0-9]"), "").length >= 6
-                            }
-                            val emailList = activeGroup.participants.mapNotNull { p ->
-                                resolveMemberEmail(p).takeIf { it.contains("@") }
-                            }.distinct()
 
-                            Column(
+                            // EIN klarer Haupt-Button
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(BgSlate, RoundedCornerShape(8.dp))
-                                    .border(1.5.dp, TreeGreen, RoundedCornerShape(8.dp))
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(AccentSteel, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val ready = ensureCloudPublishedForInvite(activeGroup)
+                                        quickSendDialogGroupId = ready.id
+                                    }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            "🔒 Portal aktiv ($revealDateFormatted)",
-                                            color = TreeGreen,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        InfoHintIcon(
-                                            title = "Online-Portal & Direkt-Links",
-                                            text = "Beim Antippen des persönlichen Links öffnet sich beim Teilnehmer direkt eine übersichtliche Seite mit der gezogenen Person, Wunschliste, Handy-Meldung und anonymem Chat – ohne App & 100 % Admin-blind!"
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    CompactButton(if (isCloudBusy) "⏳ Sync" else "🔄 Sync") {
-                                        if (activeGroup.cloudRoundId.isBlank()) {
-                                            val upgraded = activeGroup.copy(
-                                                cloudRoundId = WichtelCloudSync.generateRandomCode(10),
-                                                participants = activeGroup.participants.mapIndexed { idx, p ->
-                                                    p.copy(
-                                                        cloudPid = if (p.cloudPid > 0) p.cloudPid else idx + 1,
-                                                        directToken = p.directToken.ifBlank { WichtelCloudSync.generateRandomCode(12) }
-                                                    )
-                                                }
-                                            )
-                                            onSaveGroups(latestGroups.map { if (it.id == activeGroup.id) upgraded else it })
-                                            publishDrawnGroupToCloud(upgraded)
-                                        } else if (activeGroup.cloudSyncedAt.isBlank()) {
-                                            publishDrawnGroupToCloud(activeGroup)
-                                        } else {
-                                            syncRoundLiveFromCloud(activeGroup, showBanner = true)
-                                        }
-                                    }
-                                }
-
                                 Text(
-                                    "📊 Gesendet $sentCount/${activeGroup.participants.size} · 👀 $openedCount · 🔔 $pushCount · 📝 $wishCount" +
-                                        if (activeGroup.cloudSyncedAt.isNotBlank()) " · ${activeGroup.cloudSyncedAt}" else "",
-                                    color = TextPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = "Lose versenden ($sentCount/${activeGroup.participants.size})",
+                                    color = Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false
                                 )
+                            }
 
-                                // Primärer Schnellversand-Assistent für persönliche Direkt-Links
-                                Row(
+                            // Zwei ruhige Neben-Aktionen
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(TreeGreen.copy(alpha = 0.22f), RoundedCornerShape(7.dp))
-                                        .border(1.5.dp, TreeGreen, RoundedCornerShape(7.dp))
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(BtnBg, RoundedCornerShape(8.dp))
+                                        .border(1.dp, BorderSlate, RoundedCornerShape(8.dp))
                                         .clickable {
                                             val ready = ensureCloudPublishedForInvite(activeGroup)
-                                            quickSendDialogGroupId = ready.id
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            "🚀 Einzeln senden ($sentCount/${activeGroup.participants.size})",
-                                            color = TextPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        InfoHintIcon(
-                                            title = "Schnellversand",
-                                            text = "Sende jedem Teilnehmer seinen persönlichen Direkt-Link nacheinander mit 1 Klick per WhatsApp, E-Mail oder einer anderen App."
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        "Öffnen ➔",
-                                        color = TreeGreen,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    CompactButton("📲 Gruppe") {
-                                        val ready = ensureCloudPublishedForInvite(activeGroup)
-                                        val msg = buildWhatsAppGroupPortalInvite(ready)
-                                        val updatedParts = ready.participants.map { p ->
-                                            if (p.notifiedVia.isBlank()) p.copy(notifiedVia = "Gruppe") else p
-                                        }
-                                        onSaveGroups(latestGroups.map { if (it.id == ready.id) ready.copy(participants = updatedParts) else it })
-                                        runCatching {
-                                            val url = "https://wa.me/?text=${android.net.Uri.encode(msg)}"
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                                        }
-                                    }
-                                    CompactButton("📤 Teilen") {
-                                        val ready = ensureCloudPublishedForInvite(activeGroup)
-                                        val msg = buildWhatsAppGroupPortalInvite(ready).replace("*", "")
-                                        runCatching {
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_SUBJECT, "🎄 Unsere Wichtelrunde: ${ready.groupName}")
-                                                putExtra(Intent.EXTRA_TEXT, msg)
-                                            }
-                                            context.startActivity(Intent.createChooser(shareIntent, "Gruppen-Link teilen"))
-                                        }
-                                    }
-                                    CompactButton("📩 SMS ($phoneCount)") {
-                                        if (phoneCount == 0) {
-                                            cloudStatusBanner = "⚠️ Keine Telefonnummern hinterlegt."
-                                        } else {
-                                            onConfirmDelete(
-                                                "An alle $phoneCount Teilnehmer mit Telefonnummer automatisch eine persönliche Wichtel-SMS mit Direkt-Link senden?"
-                                            ) {
-                                                val hasPerm = ContextCompat.checkSelfPermission(
-                                                    context,
-                                                    Manifest.permission.SEND_SMS
-                                                ) == PackageManager.PERMISSION_GRANTED
-                                                if (hasPerm) {
-                                                    executeBulkAutoSms(activeGroup)
-                                                } else {
-                                                    pendingSmsGroup = activeGroup
-                                                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (emailList.isNotEmpty()) {
-                                        CompactButton("✉️ Mail (${emailList.size})") {
-                                            val ready = ensureCloudPublishedForInvite(activeGroup)
+                                            val msg = buildWhatsAppGroupPortalInvite(ready).replace("*", "")
                                             runCatching {
-                                                val subj = "🎄 Unsere Wichtelrunde: ${ready.groupName}"
-                                                val body = buildWhatsAppGroupPortalInvite(ready).replace("*", "")
-                                                val uri = android.net.Uri.parse(
-                                                    "mailto:?bcc=${android.net.Uri.encode(emailList.joinToString(","))}&subject=${android.net.Uri.encode(subj)}&body=${android.net.Uri.encode(body)}"
-                                                )
-                                                context.startActivity(Intent(Intent.ACTION_SENDTO, uri))
+                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_SUBJECT, "Unsere Wichtelrunde: ${ready.groupName}")
+                                                    putExtra(Intent.EXTRA_TEXT, msg)
+                                                }
+                                                context.startActivity(Intent.createChooser(shareIntent, "Gruppen-Link teilen"))
                                             }
                                         }
-                                    }
-                                    CompactButton("📋 Link") {
-                                        val ready = ensureCloudPublishedForInvite(activeGroup)
-                                        val link = WichtelCloudSync.buildGroupPortalUrl(ready.cloudRoundId)
-                                        clipboardManager.setText(AnnotatedString(link))
-                                        cloudStatusBanner = "✓ Link kopiert: $link"
-                                    }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Gruppen-Link teilen", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(BtnBg, RoundedCornerShape(8.dp))
+                                        .border(1.dp, BorderSlate, RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            runCatching {
+                                                val targetUrl = if (activeGroup.cloudRoundId.isNotBlank()) {
+                                                    WichtelCloudSync.buildGroupPortalUrl(activeGroup.cloudRoundId)
+                                                } else {
+                                                    WichtelCloudSync.PORTAL_BASE_URL
+                                                }
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(targetUrl)))
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Portal öffnen", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                                 }
                             }
                         } else {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(BgSlate, RoundedCornerShape(6.dp))
-                                    .border(1.dp, WarnAmber, RoundedCornerShape(6.dp))
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    .background(BgSlate, RoundedCornerShape(8.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    "🔓 Aufgelöst ($revealDateFormatted):",
-                                    color = WarnAmber,
+                                    text = "Aufgelöst ($revealDateFormatted)",
+                                    color = AccentSteel,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontWeight = FontWeight.Bold
                                 )
                                 activeGroup.participants.forEach { p ->
                                     val t = activeGroup.participants.find { it.id == p.drawnTargetId }
                                     Text(
-                                        "🎁 ${p.name} ➔ ${t?.name ?: "?"}",
+                                        text = "${p.name} → ${t?.name ?: "?"}",
                                         color = TextPrimary,
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            CompactButton(if (activeGroup.isDrawn) "🎲 Neu losen" else "🎲 Auslosen") {
-                                if (activeGroup.isDrawn) {
-                                    onConfirmDelete("Wirklich komplett neu auslosen? Alle bisherigen Online-Lose & PINs dieser Runde werden ersetzt!") {
-                                        rollGroup(activeGroup)
-                                    }
-                                } else {
-                                    rollGroup(activeGroup)
-                                }
-                            }
-                            CompactButton("☑️ Teiln. (${activeGroup.participants.size})") {
-                                checklistGroup = activeGroup
-                            }
-                            CompactButton("⏰ Wecker") {
-                                runCatching {
-                                    val portalPart = if (activeGroup.cloudRoundId.isNotBlank()) {
-                                        "\n🌐 Wunschzettel & anonyme Fragen: ${WichtelCloudSync.buildGroupPortalUrl(activeGroup.cloudRoundId)}"
-                                    } else ""
-                                    val msg = "⏰🎄 Erinnerung zur Wichtelrunde „${activeGroup.groupName}“ (${activeGroup.motto}):\nBis zum $revealDateFormatted ist es nicht mehr weit – denk daran, dein Wichtelgeschenk (Budget: ${activeGroup.budget}) rechtzeitig zu besorgen! 🎁$portalPart"
-                                    val url = "https://wa.me/?text=${android.net.Uri.encode(msg)}"
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                                }
-                            }
-                            if (activeGroup.isDrawn) {
-                                CompactButton(if (revealed) "🔒 Verbergen" else "🔓 Auflösen") {
-                                    if (!revealed) {
-                                        onConfirmDelete("ACHTUNG: Wenn du vorzeitig auflöst, werden alle geheimen Paarungen für dich und im Portal sichtbar! Wirklich auflösen?") {
-                                            val toggled = activeGroup.copy(forceRevealed = true)
-                                            onSaveGroups(latestGroups.map { if (it.id == activeGroup.id) toggled else it })
-                                            archiveGroupToHistory(toggled)
-                                            if (activeGroup.cloudRoundId.isNotBlank()) {
-                                                scope.launch { WichtelCloudSync.updateForceRevealInCloud(activeGroup.cloudRoundId, true) }
-                                            }
-                                        }
-                                    } else {
-                                        val toggled = activeGroup.copy(forceRevealed = false)
-                                        onSaveGroups(latestGroups.map { if (it.id == activeGroup.id) toggled else it })
-                                        if (activeGroup.cloudRoundId.isNotBlank()) {
-                                            scope.launch { WichtelCloudSync.updateForceRevealInCloud(activeGroup.cloudRoundId, false) }
-                                        }
-                                    }
-                                }
-                                CompactButton("📜 Abschließen") {
-                                    val finishAction = {
-                                        val revealedGroup = activeGroup.copy(forceRevealed = true)
-                                        onSaveGroups(latestGroups.map { if (it.id == activeGroup.id) revealedGroup else it })
-                                        if (activeGroup.cloudRoundId.isNotBlank()) {
-                                            scope.launch { WichtelCloudSync.updateForceRevealInCloud(activeGroup.cloudRoundId, true) }
-                                        }
-                                        val entry = archiveGroupToHistory(revealedGroup)
-                                        if (entry != null) {
-                                            shareHistoryEntry(entry)
-                                        }
-                                    }
-                                    if (!revealed) {
-                                        onConfirmDelete("Runde jetzt auflösen, in der Historie speichern und Auflösung teilen?") {
-                                            finishAction()
-                                        }
-                                    } else {
-                                        finishAction()
-                                    }
                                 }
                             }
                         }
@@ -12607,9 +12612,9 @@ fun WichtelScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(CardSlate, RoundedCornerShape(8.dp))
-                            .border(1.dp, BorderSlate, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CardSlate, RoundedCornerShape(10.dp))
+                            .border(1.dp, BorderSlate, RoundedCornerShape(10.dp))
                             .clickable {
                                 expandedParticipantsGroupIds = if (participantsExpanded) {
                                     expandedParticipantsGroupIds - activeGroup.id
@@ -12617,24 +12622,24 @@ fun WichtelScreen(
                                     expandedParticipantsGroupIds + activeGroup.id
                                 }
                             }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "👥 Teilnehmer (${activeGroup.participants.size})",
+                                text = "Teilnehmer (${activeGroup.participants.size})",
                                 color = TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
                             )
                             if (activeGroup.isDrawn) {
                                 Text(
-                                    text = "✅ $openedCount/${activeGroup.participants.size} geöffnet · 📝 $wishCount mit Wunsch",
-                                    color = TextMuted,
-                                    fontSize = 10.5.sp,
+                                    text = "$openedCount/${activeGroup.participants.size} geöffnet · $wishCount Wünsche",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -12642,10 +12647,10 @@ fun WichtelScreen(
                             }
                         }
                         Text(
-                            text = if (participantsExpanded) "▲ Einklappen" else "▼ Aufklappen",
-                            color = AccentSteel,
+                            text = if (participantsExpanded) "Einklappen ▲" else "Aufklappen ▼",
+                            color = TextSecondary,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false
                         )
