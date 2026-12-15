@@ -3702,7 +3702,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.73",
+                "Remember Me v1.0.74",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4792,7 +4792,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.73")
+                put("version", "1.0.74")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -9800,55 +9800,6 @@ fun FamilyTreeScreen(
                             color = lineColor,
                             style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
-                    }
-
-                    // 0) TRANSPARENTE LOGISCHE BEZIEHUNGSLINIEN FÜR DIE FOKUS-PERSON
-                    //    (Geschwister, Cousin/Cousine, Onkel/Tante, Oma/Opa, Enkel, Neffe/Nichte, Schwager/in usw.)
-                    val rootNodeCoords = nodeCoordsById[rootPerson.id]
-                    if (rootNodeCoords != null) {
-                        val logicalRoles = setOf(
-                            "Geschwister", "Cousin/Cousine", "Onkel/Tante", "Neffe/Nichte",
-                            "Oma/Opa", "Enkelkind", "Schwager/in", "Schwiegereltern", "Schwiegerkind"
-                        )
-                        val logicalTargets = positionedNodes.filter {
-                            it.person.id != rootPerson.id && it.roleText in logicalRoles
-                        }
-                        logicalTargets.forEachIndexed { idx, targetNode ->
-                            val lineCol = when (targetNode.roleText) {
-                                "Geschwister" -> TreeGreen.copy(alpha = 0.36f)
-                                "Schwager/in", "Schwiegereltern", "Schwiegerkind" -> PartnerRose.copy(alpha = 0.28f)
-                                else -> ExtendedFamilyViolet.copy(alpha = 0.30f)
-                            }
-                            val logicalPath = Path()
-                            if (targetNode.genLevel == rootNodeCoords.genLevel) {
-                                val sx = rootNodeCoords.centerX.dp.toPx()
-                                val sy = rootNodeCoords.top.dp.toPx()
-                                val ex = targetNode.centerX.dp.toPx()
-                                val ey = targetNode.top.dp.toPx()
-                                val archLift = (18f + (idx % 3) * 8f) * z
-                                val cy = (minOf(rootNodeCoords.top, targetNode.top) - archLift).dp.toPx()
-                                logicalPath.moveTo(sx, sy)
-                                logicalPath.cubicTo(sx, cy, ex, cy, ex, ey)
-                            } else {
-                                val rootIsAbove = rootNodeCoords.centerY < targetNode.centerY
-                                val sx = rootNodeCoords.centerX.dp.toPx()
-                                val sy = (if (rootIsAbove) rootNodeCoords.bottom else rootNodeCoords.top).dp.toPx()
-                                val ex = targetNode.centerX.dp.toPx()
-                                val ey = (if (rootIsAbove) targetNode.top else targetNode.bottom).dp.toPx()
-                                val midY = (sy + ey) / 2f
-                                logicalPath.moveTo(sx, sy)
-                                logicalPath.cubicTo(sx, midY, ex, midY, ex, ey)
-                            }
-                            drawPath(
-                                path = logicalPath,
-                                color = lineCol,
-                                style = Stroke(
-                                    width = strokeSubtle * 0.9f,
-                                    cap = StrokeCap.Round,
-                                    pathEffect = dashEffect
-                                )
-                            )
-                        }
                     }
 
                     // 1) PARTNER-Linien
