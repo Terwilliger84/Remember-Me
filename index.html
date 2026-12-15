@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.69 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.70 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -2566,7 +2566,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.69</div>
+          <div class="app-title">Remember Me v1.0.70</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -4617,9 +4617,9 @@
       const nodeW = 142 * z;
       const nodeH = 92 * z;
       const partnerGap = 44 * z;
-      const siblingGap = 24 * z;
-      const groupGap = 42 * z;
-      const levelStepY = 142 * z;
+      const siblingGap = 28 * z;
+      const groupGap = 56 * z;
+      const levelStepY = 144 * z;
       const canvasPadX = 24 * z;
       const canvasPadY = 22 * z;
 
@@ -4643,33 +4643,68 @@
         return nodeW / 2;
       }
 
-      // A) Ebene 0 strukturieren
+      // A) Ebene 0 strukturieren (Partner-Paare untrennbar, Geschwister nach innen, Partner nach außen)
       const gen0Members = rawMembersByGen.get(0) || [];
       if (gen0Members.length > 0) {
         const placedGen0 = new Set();
         const orderedGen0 = [];
-        const rootPartners = gen0Members.filter(m => m.id !== rootPerson.id && explicitPartners(rootPerson.id, m.id)).sort(comparePersonsByLastName);
-        const rootSibs = gen0Members.filter(m =>
-          m.id !== rootPerson.id && !explicitPartners(rootPerson.id, m.id) &&
-          (explicitSiblings(rootPerson.id, m.id) || directParentsOf(rootPerson.id).some(pid => directParentsOf(m.id).includes(pid)))
-        ).sort(comparePersonsByLastName);
 
-        for (const sib of rootSibs) {
-          const sibPartners = gen0Members.filter(m => m.id !== rootPerson.id && m.id !== sib.id && explicitPartners(sib.id, m.id) && !placedGen0.has(m.id));
-          for (const sp of sibPartners) { placedGen0.add(sp.id); orderedGen0.push(sp); }
-          if (!placedGen0.has(sib.id)) { placedGen0.add(sib.id); orderedGen0.push(sib); }
+        function areSiblingsInGen0(aId, bId) {
+          return explicitSiblings(aId, bId) || directParentsOf(aId).some(pid => directParentsOf(bId).includes(pid));
+        }
+        function collectSiblingCluster(seedId) {
+          const visited = new Set([seedId]);
+          const q = [seedId];
+          while (q.length > 0) {
+            const cur = q.shift();
+            for (const cand of gen0Members) {
+              if (!visited.has(cand.id) && !explicitPartners(cur, cand.id) && areSiblingsInGen0(cur, cand.id)) {
+                visited.add(cand.id);
+                q.push(cand.id);
+              }
+            }
+          }
+          visited.delete(seedId);
+          return gen0Members
+            .filter(m => visited.has(m.id) && !placedGen0.has(m.id))
+            .sort((a, b) => {
+              const aHasP = gen0Members.some(o => o.id !== a.id && explicitPartners(a.id, o.id)) ? 1 : 0;
+              const bHasP = gen0Members.some(o => o.id !== b.id && explicitPartners(b.id, o.id)) ? 1 : 0;
+              if (aHasP !== bHasP) return aHasP - bHasP;
+              return comparePersonsByLastName(a, b);
+            });
+        }
+        function addCoupleOrSingle(primary, partnerOnLeft) {
+          if (placedGen0.has(primary.id)) return;
+          const partners = gen0Members
+            .filter(m => m.id !== primary.id && !placedGen0.has(m.id) && explicitPartners(primary.id, m.id))
+            .sort(comparePersonsByLastName);
+          if (partnerOnLeft) {
+            for (const pt of partners) { placedGen0.add(pt.id); orderedGen0.push(pt); }
+            placedGen0.add(primary.id); orderedGen0.push(primary);
+          } else {
+            placedGen0.add(primary.id); orderedGen0.push(primary);
+            for (const pt of partners) { placedGen0.add(pt.id); orderedGen0.push(pt); }
+          }
+        }
+
+        const rootPartners = gen0Members.filter(m => m.id !== rootPerson.id && explicitPartners(rootPerson.id, m.id)).sort(comparePersonsByLastName);
+        const rootSibs = collectSiblingCluster(rootPerson.id).filter(m => !rootPartners.some(rp => rp.id === m.id));
+
+        for (const sib of [...rootSibs].reverse()) {
+          addCoupleOrSingle(sib, true);
         }
         if (!placedGen0.has(rootPerson.id)) { placedGen0.add(rootPerson.id); orderedGen0.push(rootPerson); }
         for (const rp of rootPartners) {
           if (!placedGen0.has(rp.id)) { placedGen0.add(rp.id); orderedGen0.push(rp); }
-          const rpSibs = gen0Members.filter(m => !placedGen0.has(m.id) && (explicitSiblings(rp.id, m.id) || directParentsOf(rp.id).some(pid => directParentsOf(m.id).includes(pid)))).sort(comparePersonsByLastName);
-          for (const rps of rpSibs) { placedGen0.add(rps.id); orderedGen0.push(rps); }
+        }
+        for (const rp of rootPartners) {
+          for (const rps of collectSiblingCluster(rp.id)) {
+            addCoupleOrSingle(rps, false);
+          }
         }
         for (const rem of [...gen0Members].sort(comparePersonsByLastName)) {
-          if (!placedGen0.has(rem.id)) { placedGen0.add(rem.id); orderedGen0.push(rem); }
-          for (const rmp of gen0Members.filter(m => !placedGen0.has(m.id) && explicitPartners(rem.id, m.id))) {
-            placedGen0.add(rmp.id); orderedGen0.push(rmp);
-          }
+          addCoupleOrSingle(rem, false);
         }
 
         let cursorX = 0;
@@ -10122,7 +10157,7 @@
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.69",
+        version: "1.0.70",
         createdAt: dateStr,
         state
       };
@@ -10140,7 +10175,7 @@
       const fileName = `Remember-Me-Sicherung-${dateStr}.json`;
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.69",
+        version: "1.0.70",
         createdAt: dateStr,
         state
       };
@@ -10215,7 +10250,7 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.69 gestartet.");
+    addLog("Remember Me v1.0.70 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
   </script>

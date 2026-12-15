@@ -3697,7 +3697,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.69",
+                "Remember Me v1.0.70",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4787,7 +4787,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.69")
+                put("version", "1.0.70")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -8970,9 +8970,9 @@ fun FamilyTreeScreen(
         val nodeW = 142f * z
         val nodeH = 92f * z
         val partnerGap = 44f * z
-        val siblingGap = 24f * z
-        val groupGap = 42f * z
-        val levelStepY = 142f * z
+        val siblingGap = 28f * z
+        val groupGap = 56f * z
+        val levelStepY = 144f * z
         val canvasPadX = 26f * z
         val canvasPadY = 24f * z
 
@@ -8997,49 +8997,87 @@ fun FamilyTreeScreen(
             }
         }
 
-        // A) Generation 0 (Fokus-Ebene) strukturieren
+        // A) Generation 0 (Fokus-Ebene) strukturieren:
+        //    Partner-Paare bleiben IMMER untrennbar nebeneinander; Geschwister zeigen nach innen, Partner nach außen!
         val gen0Members = rawMembersByGen[0].orEmpty()
         if (gen0Members.isNotEmpty()) {
             val placedGen0 = LinkedHashSet<Long>()
             val orderedGen0 = mutableListOf<PersonEntity>()
 
-            val rootPartners = gen0Members.filter { it.id != rootPerson.id && explicitPartners(rootPerson.id, it.id) }
-                .sortedWith(LastNamePersonComparator)
-            val rootSibs = gen0Members.filter {
-                it.id != rootPerson.id && !explicitPartners(rootPerson.id, it.id) &&
-                    (explicitSiblings(rootPerson.id, it.id) ||
-                        directParentsOf(rootPerson.id).any { pId -> pId in directParentsOf(it.id) })
-            }.sortedWith(LastNamePersonComparator)
+            fun areSiblingsInGen0(aId: Long, bId: Long): Boolean =
+                explicitSiblings(aId, bId) || directParentsOf(aId).any { pId -> pId in directParentsOf(bId) }
 
-            for (sib in rootSibs) {
-                val sibPartners = gen0Members.filter {
-                    it.id != rootPerson.id && it.id != sib.id && explicitPartners(sib.id, it.id) && !placedGen0.contains(it.id)
+            fun collectSiblingCluster(seedId: Long): List<PersonEntity> {
+                val visited = LinkedHashSet<Long>()
+                val q = ArrayDeque<Long>()
+                visited.add(seedId)
+                q.addLast(seedId)
+                while (q.isNotEmpty()) {
+                    val cur = q.removeFirst()
+                    for (cand in gen0Members) {
+                        if (cand.id !in visited && !explicitPartners(cur, cand.id) && areSiblingsInGen0(cur, cand.id)) {
+                            visited.add(cand.id)
+                            q.addLast(cand.id)
+                        }
+                    }
                 }
-                for (sp in sibPartners) {
-                    if (placedGen0.add(sp.id)) orderedGen0.add(sp)
-                }
-                if (placedGen0.add(sib.id)) orderedGen0.add(sib)
+                visited.remove(seedId)
+                return gen0Members
+                    .filter { it.id in visited && it.id !in placedGen0 }
+                    .sortedWith(
+                        compareBy<PersonEntity> { cand ->
+                            // Geschwister ohne eigenen Partner näher an die Mitte, Paare nach außen
+                            gen0Members.any { other -> other.id != cand.id && explicitPartners(cand.id, other.id) }
+                        }.then(LastNamePersonComparator)
+                    )
             }
 
-            if (placedGen0.add(rootPerson.id)) orderedGen0.add(rootPerson)
+            fun addCoupleOrSingle(primary: PersonEntity, partnerOnLeft: Boolean) {
+                if (primary.id in placedGen0) return
+                val partners = gen0Members
+                    .filter { it.id != primary.id && it.id !in placedGen0 && explicitPartners(primary.id, it.id) }
+                    .sortedWith(LastNamePersonComparator)
+                if (partnerOnLeft) {
+                    for (pt in partners) {
+                        if (placedGen0.add(pt.id)) orderedGen0.add(pt)
+                    }
+                    if (placedGen0.add(primary.id)) orderedGen0.add(primary)
+                } else {
+                    if (placedGen0.add(primary.id)) orderedGen0.add(primary)
+                    for (pt in partners) {
+                        if (placedGen0.add(pt.id)) orderedGen0.add(pt)
+                    }
+                }
+            }
 
+            val rootPartners = gen0Members
+                .filter { it.id != rootPerson.id && explicitPartners(rootPerson.id, it.id) }
+                .sortedWith(LastNamePersonComparator)
+            val rootSibs = collectSiblingCluster(rootPerson.id)
+                .filter { cand -> rootPartners.none { it.id == cand.id } }
+
+            // 1. Geschwister der Fokus-Person links platzieren (Partner jeweils links außen)
+            for (sib in rootSibs.reversed()) {
+                addCoupleOrSingle(sib, partnerOnLeft = true)
+            }
+
+            // 2. Fokus-Person + Partner als festes Paar in der Mitte
+            if (placedGen0.add(rootPerson.id)) orderedGen0.add(rootPerson)
             for (rp in rootPartners) {
                 if (placedGen0.add(rp.id)) orderedGen0.add(rp)
-                val rpSibs = gen0Members.filter {
-                    !placedGen0.contains(it.id) &&
-                        (explicitSiblings(rp.id, it.id) || directParentsOf(rp.id).any { pId -> pId in directParentsOf(it.id) })
-                }.sortedWith(LastNamePersonComparator)
+            }
+
+            // 3. Geschwister des Partners rechts platzieren (Geschwister links innen, deren Partner rechts außen!)
+            for (rp in rootPartners) {
+                val rpSibs = collectSiblingCluster(rp.id)
                 for (rps in rpSibs) {
-                    if (placedGen0.add(rps.id)) orderedGen0.add(rps)
+                    addCoupleOrSingle(rps, partnerOnLeft = false)
                 }
             }
 
+            // 4. Übrige Personen auf Ebene 0 paarweise untrennbar anhängen
             for (rem in gen0Members.sortedWith(LastNamePersonComparator)) {
-                if (placedGen0.add(rem.id)) orderedGen0.add(rem)
-                val remPartners = gen0Members.filter { !placedGen0.contains(it.id) && explicitPartners(rem.id, it.id) }
-                for (rmp in remPartners) {
-                    if (placedGen0.add(rmp.id)) orderedGen0.add(rmp)
-                }
+                addCoupleOrSingle(rem, partnerOnLeft = false)
             }
 
             var cursorX = 0f
