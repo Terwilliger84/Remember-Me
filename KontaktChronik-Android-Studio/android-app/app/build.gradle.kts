@@ -12,8 +12,8 @@ android {
         applicationId = "de.kontaktchronik.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 178
-        versionName = "1.0.78"
+        versionCode = 179
+        versionName = "1.0.79"
 
         vectorDrawables {
             useSupportLibrary = true

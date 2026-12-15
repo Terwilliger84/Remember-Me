@@ -3714,7 +3714,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.78",
+                "Remember Me v1.0.79",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4804,7 +4804,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.78")
+                put("version", "1.0.79")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -5616,7 +5616,7 @@ fun KontaktChronikApp(
     // Dialog: Manuell Timer-Eintrag erstellen / bearbeiten (über den Plus-Button im Timer-Tab)
     if (showTimerEntryDialog) {
         val sortedCandidates = remember(visiblePersons) { visiblePersons.sortedByLastName() }
-        val initialTarget = editingTimerPerson ?: sortedCandidates.firstOrNull()
+        val initialTarget = editingTimerPerson
         var selectedContactId by remember(editingTimerPerson, sortedCandidates.size) {
             mutableStateOf(initialTarget?.id ?: -1L)
         }
@@ -9594,10 +9594,14 @@ fun FamilyTreeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CompactButton("+ Neu") {
-                    val defaultOther = sortedPersons.firstOrNull { it.id != rootPerson.id }?.id ?: -1L
-                    if (defaultOther > 0L) {
-                        openConnectionEditorForPair(rootPerson.id, defaultOther)
-                    }
+                    editModalState = TreeEditModalState(
+                        originalAId = 0L,
+                        originalBId = 0L,
+                        fromId = -1L,
+                        toId = -1L,
+                        label = "Kind von",
+                        isExisting = false
+                    )
                 }
 
                 if (treeEdges.isNotEmpty()) {
@@ -10408,11 +10412,12 @@ fun FamilyTreeScreen(
                     Text("1. Person:", color = TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     ContactSearchDropdown(
                         persons = sortedPersons,
-                        selectedPersonId = selFromId,
+                        selectedPersonId = selFromId.takeIf { it > 0L },
                         onSelectPerson = { p ->
                             if (p.id == selToId) selToId = selFromId
                             selFromId = p.id
                         },
+                        placeholderText = "🔎 1. Person wählen",
                         showInlineAlphabet = false
                     )
 
@@ -10437,8 +10442,9 @@ fun FamilyTreeScreen(
                     Text("2. Person:", color = TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     ContactSearchDropdown(
                         persons = sortedPersons.filter { it.id != selFromId },
-                        selectedPersonId = selToId,
+                        selectedPersonId = selToId.takeIf { it > 0L },
                         onSelectPerson = { p -> selToId = p.id },
+                        placeholderText = "🔎 2. Person wählen",
                         showInlineAlphabet = false
                     )
 
@@ -10699,10 +10705,14 @@ fun FamilyTreeScreen(
                 ) {
                     CompactButton("+ Neu") {
                         showAllEdgesDialog = false
-                        val defaultOther = sortedPersons.firstOrNull { it.id != rootPerson.id }?.id ?: -1L
-                        if (defaultOther > 0L) {
-                            openConnectionEditorForPair(rootPerson.id, defaultOther)
-                        }
+                        editModalState = TreeEditModalState(
+                            originalAId = 0L,
+                            originalBId = 0L,
+                            fromId = -1L,
+                            toId = -1L,
+                            label = "Kind von",
+                            isExisting = false
+                        )
                     }
                     PrimaryActionButton("Fertig") { showAllEdgesDialog = false }
                 }
