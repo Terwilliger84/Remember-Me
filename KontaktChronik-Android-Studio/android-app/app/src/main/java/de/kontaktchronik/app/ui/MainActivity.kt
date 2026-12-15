@@ -3714,7 +3714,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.77",
+                "Remember Me v1.0.78",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4804,7 +4804,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.77")
+                put("version", "1.0.78")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -10083,21 +10083,13 @@ fun FamilyTreeScreen(
 
                     val birthYearLabel = remember(member.birthdayIso) {
                         val b = member.birthdayIso?.trim().orEmpty()
-                        when {
-                            b.isBlank() || b.startsWith("WEEKLY:") || b.startsWith("REPEAT:") -> null
-                            b.startsWith("--") && b.length >= 7 -> {
-                                val mm = b.substring(2, 4)
-                                val dd = b.substring(5, 7)
-                                "* $dd.$mm."
-                            }
-                            b.length >= 10 -> {
-                                val yyyy = b.substring(0, 4)
-                                val mm = b.substring(5, 7)
-                                val dd = b.substring(8, 10)
-                                "$dd.$mm.$yyyy"
-                            }
-                            else -> null
-                        }
+                        if (b.length >= 10 && !b.startsWith("--") && !b.startsWith("WEEKLY:") && !b.startsWith("REPEAT:")) {
+                            runCatching {
+                                val bd = LocalDate.parse(b.substring(0, 10))
+                                val age = java.time.Period.between(bd, LocalDate.now()).years
+                                if (age in 0..130) "$age Jahre" else null
+                            }.getOrNull()
+                        } else null
                     }
 
                     Box(
@@ -10193,7 +10185,7 @@ fun FamilyTreeScreen(
                                 maxLines = 2
                             )
 
-                            if (birthYearLabel != null && z >= 0.6f) {
+                            if (birthYearLabel != null && z >= 0.45f) {
                                 Text(
                                     text = birthYearLabel,
                                     color = TextMuted,
