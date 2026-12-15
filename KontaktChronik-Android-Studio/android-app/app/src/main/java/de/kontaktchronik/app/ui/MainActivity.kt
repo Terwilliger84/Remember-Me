@@ -342,19 +342,8 @@ fun BirthdayCountdownPill(
 }
 
 val RELATION_PRESETS = listOf(
-    "Kind von",
-    "Mutter von",
-    "Vater von",
-    "Elternteil von",
     "Ehe-Partner von",
-    "Partner von",
-    "Bruder von",
-    "Schwester von",
-    "Oma/Opa von",
-    "Enkelkind von",
-    "Onkel/Tante von",
-    "Neffe/Nichte von",
-    "Cousin/Cousine von"
+    "Kind von"
 )
 
 fun inverseRelationLabel(label: String): String {
@@ -3697,7 +3686,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.70",
+                "Remember Me v1.0.71",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4787,7 +4776,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.70")
+                put("version", "1.0.71")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
