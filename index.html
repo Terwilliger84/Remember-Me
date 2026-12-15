@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.72 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.73 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -2556,7 +2556,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.72</div>
+          <div class="app-title">Remember Me v1.0.73</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -4585,11 +4585,15 @@
           ])
         ];
 
+        if (rootSiblings.includes(p.id)) return "Geschwister";
         if (rootPartners.some(rp => directParentsOf(rp).includes(p.id))) return "Schwiegereltern";
         if (rootParents.some(par => directParentsOf(par).includes(p.id))) return "Oma/Opa";
-        if (rootParents.some(par => explicitSiblings(p.id, par) || directParentsOf(par).some(gp => directChildrenOf(gp).includes(p.id) && p.id !== par))) return "Onkel/Tante";
+        const parentSiblings = [...new Set(rootParents.flatMap(par => directParentsOf(par).flatMap(gp => directChildrenOf(gp)).filter(id => id !== par)))];
+        if (parentSiblings.includes(p.id) || parentSiblings.some(ps => explicitPartners(p.id, ps))) return "Onkel/Tante";
+        if (parentSiblings.some(ps => directChildrenOf(ps).includes(p.id)) && !rootSiblings.includes(p.id)) return "Cousin/Cousine";
         if (rootParents.some(par => explicitPartners(p.id, par))) return "Partner v. Eltern";
-        if (rootPartners.some(rp => explicitSiblings(p.id, rp)) || rootSiblings.some(rs => explicitPartners(p.id, rs))) return "Schwager/in";
+        const partnerSiblings = [...new Set(rootPartners.flatMap(rp => directParentsOf(rp).flatMap(pp => directChildrenOf(pp)).filter(id => id !== rp)))];
+        if (partnerSiblings.includes(p.id) || rootPartners.some(rp => explicitSiblings(p.id, rp)) || rootSiblings.some(rs => explicitPartners(p.id, rs))) return "Schwager/in";
         if (rootSiblings.some(rs => directChildrenOf(rs).includes(p.id))) return "Neffe/Nichte";
         if (rootChildren.some(rc => explicitPartners(p.id, rc))) return "Schwiegerkind";
         if (rootChildren.some(rc => directChildrenOf(rc).includes(p.id))) return "Enkelkind";
@@ -4934,6 +4938,32 @@
           `Q ${ex.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${(my + dirY2 * maxR).toFixed(1)}`,
           `L ${ex.toFixed(1)} ${ey.toFixed(1)}`
         ].join(" ");
+      }
+
+      // 0. Transparente logische Beziehungslinien für die Fokus-Person
+      const rootCoords = nodeCoordsById.get(rootPerson.id);
+      if (rootCoords) {
+        const logicalSet = new Set(["Geschwister", "Cousin/Cousine", "Onkel/Tante", "Neffe/Nichte", "Oma/Opa", "Enkelkind", "Schwager/in", "Schwiegereltern", "Schwiegerkind"]);
+        positionedNodes
+          .filter(n => n.person.id !== rootPerson.id && logicalSet.has(n.roleText))
+          .forEach((tn, idx) => {
+            const strokeCol = tn.roleText === "Geschwister"
+              ? "var(--tree-green)"
+              : (["Schwager/in", "Schwiegereltern", "Schwiegerkind"].includes(tn.roleText) ? "var(--partner-rose)" : "#a78bfa");
+            const opacity = tn.roleText === "Geschwister" ? "0.36" : "0.28";
+            let dStr;
+            if (tn.genLevel === rootCoords.genLevel) {
+              const cy = Math.min(rootCoords.top, tn.top) - (18 + (idx % 3) * 8) * z;
+              dStr = `M ${rootCoords.centerX.toFixed(1)} ${rootCoords.top.toFixed(1)} C ${rootCoords.centerX.toFixed(1)} ${cy.toFixed(1)}, ${tn.centerX.toFixed(1)} ${cy.toFixed(1)}, ${tn.centerX.toFixed(1)} ${tn.top.toFixed(1)}`;
+            } else {
+              const rootAbove = rootCoords.centerY < tn.centerY;
+              const sy = rootAbove ? rootCoords.bottom : rootCoords.top;
+              const ey = rootAbove ? tn.top : tn.bottom;
+              const midY = (sy + ey) / 2;
+              dStr = `M ${rootCoords.centerX.toFixed(1)} ${sy.toFixed(1)} C ${rootCoords.centerX.toFixed(1)} ${midY.toFixed(1)}, ${tn.centerX.toFixed(1)} ${midY.toFixed(1)}, ${tn.centerX.toFixed(1)} ${ey.toFixed(1)}`;
+            }
+            svgParts.push(`<path d="${dStr}" fill="none" stroke="${strokeCol}" stroke-opacity="${opacity}" stroke-width="${(strokeSubtle * 0.9).toFixed(1)}" stroke-dasharray="${dashSpec}" stroke-linecap="round" />`);
+          });
       }
 
       // 1. Partner-Linien
@@ -10141,7 +10171,7 @@
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.72",
+        version: "1.0.73",
         createdAt: dateStr,
         state
       };
@@ -10159,7 +10189,7 @@
       const fileName = `Remember-Me-Sicherung-${dateStr}.json`;
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.72",
+        version: "1.0.73",
         createdAt: dateStr,
         state
       };
@@ -10234,7 +10264,7 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.72 gestartet.");
+    addLog("Remember Me v1.0.73 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
   </script>
