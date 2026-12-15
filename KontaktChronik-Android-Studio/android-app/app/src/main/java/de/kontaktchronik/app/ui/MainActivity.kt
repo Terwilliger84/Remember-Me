@@ -3714,7 +3714,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.75",
+                "Remember Me v1.0.76",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4804,7 +4804,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.75")
+                put("version", "1.0.76")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -9377,7 +9377,7 @@ fun FamilyTreeScreen(
                             toId = edge.toId,
                             label = edge.label,
                             badgeText = if (editConnectionsMode) "✏️ ❤️" else "❤️",
-                            accentColor = PartnerRose,
+                            accentColor = if (edge.label.startsWith("Ehe", true)) TreeGreen else AccentSteel,
                             alwaysVisible = true
                         )
                     )
@@ -9543,7 +9543,7 @@ fun FamilyTreeScreen(
                             )
                             InfoHintIcon(
                                 title = "Stammbaum",
-                                text = "Linien-Farben:\n• Blau (━━): Eltern ↔ Kind\n• Rosa (━❤️━): Partner / Ehe\n\nBedienung:\n• Mit 1 Finger verschieben, mit 2 Fingern zoomen.\n• Über „+ Neu“ oder „📋“ Verbindungen anlegen, ändern oder trennen."
+                                text = "Farben:\n• Grün: Ehe-Partner\n• Blau: Partner & Eltern → Kind\n\nBedienung:\n• Mit 1 Finger verschieben, mit 2 Fingern zoomen.\n• Über „+ Neu“ oder „📋“ Verbindungen anlegen, ändern oder trennen."
                             )
                         }
                         Text(
@@ -9773,10 +9773,11 @@ fun FamilyTreeScreen(
                         )
                     }
 
-                    // 1) PARTNER-Linien
+                    // 1) PARTNER- / EHE-PARTNER-Linien (Ehe-Partner grün, Partner blau)
                     for (edge in treeEdges.filter { it.kind == TreeEdgeKind.PARTNER }) {
                         val nA = nodeCoordsById[edge.personAId] ?: continue
                         val nB = nodeCoordsById[edge.personBId] ?: continue
+                        val pairCol = if (edge.label.startsWith("Ehe", true)) TreeGreen else AccentSteel
                         val leftN = if (nA.centerX <= nB.centerX) nA else nB
                         val rightN = if (leftN.person.id == nA.person.id) nB else nA
                         val betweenExists = leftN.genLevel == rightN.genLevel && positionedNodes.any {
@@ -9789,14 +9790,14 @@ fun FamilyTreeScreen(
                             val p1 = Offset(leftN.right.dp.toPx(), leftN.centerY.dp.toPx())
                             val p2 = Offset(rightN.left.dp.toPx(), rightN.centerY.dp.toPx())
                             drawLine(
-                                color = PartnerRose,
+                                color = pairCol,
                                 start = p1,
                                 end = p2,
                                 strokeWidth = strokeMain,
                                 cap = StrokeCap.Round
                             )
-                            drawCircle(PartnerRose, radius = dotRadius, center = p1)
-                            drawCircle(PartnerRose, radius = dotRadius, center = p2)
+                            drawCircle(pairCol, radius = dotRadius, center = p1)
+                            drawCircle(pairCol, radius = dotRadius, center = p2)
                         } else {
                             val archY = (maxOf(leftN.bottom, rightN.bottom) + 14f * z).dp.toPx()
                             val sx = leftN.centerX.dp.toPx()
@@ -9809,7 +9810,7 @@ fun FamilyTreeScreen(
                                 lineTo(ex, archY)
                                 lineTo(ex, ey)
                             }
-                            drawPath(p, PartnerRose, style = Stroke(width = strokeMain, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(p, pairCol, style = Stroke(width = strokeMain, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
                     }
 
@@ -9839,44 +9840,27 @@ fun FamilyTreeScreen(
                         if (pNodes.size == 2 && pNodes[0].genLevel == pNodes[1].genLevel && cNodes.all { it.genLevel > pNodes[0].genLevel }) {
                             val pLeft = pNodes[0]
                             val pRight = pNodes[1]
-                            val areAdjacentPartners = explicitPartners(pLeft.person.id, pRight.person.id) &&
-                                !positionedNodes.any {
-                                    it.genLevel == pLeft.genLevel &&
-                                        it.person.id != pLeft.person.id &&
-                                        it.person.id != pRight.person.id &&
-                                        it.centerX > pLeft.centerX && it.centerX < pRight.centerX
+                            val originX = (pLeft.centerX + pRight.centerX) / 2f
+                            val originY = pLeft.bottom + 12f * z
+                            val joinY = originY.dp.toPx()
+                            // Von JEDEM Elternteil führt eine eigene Linie nach unten und läuft mittig zusammen
+                            listOf(pLeft, pRight).forEach { pn ->
+                                val px = pn.centerX.dp.toPx()
+                                val py = pn.bottom.dp.toPx()
+                                val pPath = Path().apply {
+                                    moveTo(px, py)
+                                    lineTo(px, joinY)
+                                    lineTo(originX.dp.toPx(), joinY)
                                 }
-
-                            val originX: Float
-                            val originY: Float
-                            if (areAdjacentPartners) {
-                                originX = (pLeft.right + pRight.left) / 2f
-                                originY = pLeft.centerY
-                                drawCircle(
-                                    color = AccentSteel,
-                                    radius = dotRadius,
-                                    center = Offset(originX.dp.toPx(), originY.dp.toPx())
-                                )
-                            } else {
-                                originX = (pLeft.centerX + pRight.centerX) / 2f
-                                originY = pLeft.bottom + 11f * z
-                                val joinY = originY.dp.toPx()
-                                listOf(pLeft, pRight).forEach { pn ->
-                                    val px = pn.centerX.dp.toPx()
-                                    val py = pn.bottom.dp.toPx()
-                                    val pPath = Path().apply {
-                                        moveTo(px, py)
-                                        lineTo(px, joinY)
-                                        lineTo(originX.dp.toPx(), joinY)
-                                    }
-                                    drawPath(pPath, AccentSteel, style = Stroke(width = strokeSubtle, cap = StrokeCap.Round))
-                                    drawCircle(AccentSteel, radius = dotRadius, center = Offset(px, py))
-                                }
+                                drawPath(pPath, AccentSteel, style = Stroke(width = strokeMain, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                drawCircle(AccentSteel, radius = dotRadius, center = Offset(px, py))
                             }
+                            drawCircle(AccentSteel, radius = dotRadius * 0.85f, center = Offset(originX.dp.toPx(), joinY))
 
                             val targetMinTop = cNodes.minOf { it.top }
-                            val channelY = ((pLeft.bottom + targetMinTop) / 2f + laneShift)
-                                .coerceIn(pLeft.bottom + 10f * z, (targetMinTop - 10f * z).coerceAtLeast(pLeft.bottom + 10f * z))
+                            val minChannel = originY + 8f * z
+                            val channelY = ((originY + targetMinTop) / 2f + laneShift)
+                                .coerceIn(minChannel, (targetMinTop - 8f * z).coerceAtLeast(minChannel))
 
                             for (cn in cNodes) {
                                 drawRoundedOrthogonalDrop(
@@ -10048,15 +10032,35 @@ fun FamilyTreeScreen(
                     val isRoot = member.id == rootPerson.id
                     val isPickedFirst = firstPickedPersonId == member.id
                     val roleText = node.roleText
-                    val isPartnerCard = isPartnerRelation(roleText) || roleText == "Schwiegereltern" || roleText == "Schwager/in" || roleText == "Schwiegerkind"
+                    val isMarriedNode = treeEdges.any {
+                        it.kind == TreeEdgeKind.PARTNER &&
+                            (it.personAId == member.id || it.personBId == member.id) &&
+                            it.label.startsWith("Ehe", true)
+                    }
+                    val isUnmarriedPartnerNode = !isMarriedNode && treeEdges.any {
+                        it.kind == TreeEdgeKind.PARTNER &&
+                            (it.personAId == member.id || it.personBId == member.id)
+                    }
 
                     val accentCol = when {
                         isPickedFirst -> WarnAmber
+                        isMarriedNode -> TreeGreen
+                        isUnmarriedPartnerNode -> AccentSteel
                         isRoot -> AccentSteel
-                        isPartnerRelation(roleText) -> PartnerRose
                         roleText == "Mutter" || roleText == "Vater" || roleText == "Elternteil" || roleText == "Oma/Opa" -> AccentSteel
-                        isPartnerCard -> PartnerRose.copy(alpha = 0.85f)
                         else -> TreeGreen
+                    }
+                    val cardBorderCol = when {
+                        isPickedFirst -> WarnAmber
+                        isMarriedNode -> TreeGreen
+                        isUnmarriedPartnerNode -> AccentSteel
+                        isRoot -> AccentSteel
+                        else -> BorderSlate
+                    }
+                    val cardBorderWidth = when {
+                        isRoot || isPickedFirst -> (2.2f * z).coerceAtLeast(1.3f).dp
+                        isMarriedNode || isUnmarriedPartnerNode -> (1.7f * z).coerceAtLeast(1.1f).dp
+                        else -> (1.1f * z).coerceAtLeast(0.8f).dp
                     }
 
                     val birthYearLabel = remember(member.birthdayIso) {
@@ -10094,8 +10098,8 @@ fun FamilyTreeScreen(
                                 RoundedCornerShape(cornerRad)
                             )
                             .border(
-                                width = if (isRoot || isPickedFirst) (2f * z).coerceAtLeast(1.2f).dp else (1.1f * z).coerceAtLeast(0.8f).dp,
-                                color = if (isRoot || isPickedFirst || isPartnerRelation(roleText)) accentCol else BorderSlate,
+                                width = cardBorderWidth,
+                                color = cardBorderCol,
                                 shape = RoundedCornerShape(cornerRad)
                             )
                             .clickable {

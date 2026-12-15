@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.75 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.76 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -2556,7 +2556,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.75</div>
+          <div class="app-title">Remember Me v1.0.76</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -4940,11 +4940,12 @@
         ].join(" ");
       }
 
-      // 1. Partner-Linien
+      // 1. Partner- / Ehe-Partner-Linien (Ehe-Partner grün, Partner blau)
       for (const edge of treeEdges.filter(e => e.kind === "PARTNER")) {
         const nA = nodeCoordsById.get(edge.personAId);
         const nB = nodeCoordsById.get(edge.personBId);
         if (!nA || !nB) continue;
+        const pairCol = /^ehe/i.test(edge.label || "") ? "var(--tree-green)" : "var(--accent-steel)";
         const leftN = nA.centerX <= nB.centerX ? nA : nB;
         const rightN = leftN.person.id === nA.person.id ? nB : nA;
         const betweenExists = leftN.genLevel === rightN.genLevel && positionedNodes.some(n =>
@@ -4953,21 +4954,21 @@
         );
         let bx, by;
         if (leftN.genLevel === rightN.genLevel && !betweenExists) {
-          svgParts.push(`<line x1="${leftN.right.toFixed(1)}" y1="${leftN.centerY.toFixed(1)}" x2="${rightN.left.toFixed(1)}" y2="${rightN.centerY.toFixed(1)}" stroke="var(--partner-rose)" stroke-width="${strokeMain}" stroke-linecap="round" />`);
-          svgParts.push(`<circle cx="${leftN.right.toFixed(1)}" cy="${leftN.centerY.toFixed(1)}" r="${dotR}" fill="var(--partner-rose)" />`);
-          svgParts.push(`<circle cx="${rightN.left.toFixed(1)}" cy="${rightN.centerY.toFixed(1)}" r="${dotR}" fill="var(--partner-rose)" />`);
+          svgParts.push(`<line x1="${leftN.right.toFixed(1)}" y1="${leftN.centerY.toFixed(1)}" x2="${rightN.left.toFixed(1)}" y2="${rightN.centerY.toFixed(1)}" stroke="${pairCol}" stroke-width="${strokeMain}" stroke-linecap="round" />`);
+          svgParts.push(`<circle cx="${leftN.right.toFixed(1)}" cy="${leftN.centerY.toFixed(1)}" r="${dotR}" fill="${pairCol}" />`);
+          svgParts.push(`<circle cx="${rightN.left.toFixed(1)}" cy="${rightN.centerY.toFixed(1)}" r="${dotR}" fill="${pairCol}" />`);
           bx = (leftN.right + rightN.left) / 2;
           by = leftN.centerY;
         } else {
           const archY = Math.max(leftN.bottom, rightN.bottom) + 14 * z;
-          svgParts.push(`<path d="M ${leftN.centerX.toFixed(1)} ${leftN.bottom.toFixed(1)} L ${leftN.centerX.toFixed(1)} ${archY.toFixed(1)} L ${rightN.centerX.toFixed(1)} ${archY.toFixed(1)} L ${rightN.centerX.toFixed(1)} ${rightN.bottom.toFixed(1)}" fill="none" stroke="var(--partner-rose)" stroke-width="${strokeMain}" stroke-linecap="round" stroke-linejoin="round" />`);
+          svgParts.push(`<path d="M ${leftN.centerX.toFixed(1)} ${leftN.bottom.toFixed(1)} L ${leftN.centerX.toFixed(1)} ${archY.toFixed(1)} L ${rightN.centerX.toFixed(1)} ${archY.toFixed(1)} L ${rightN.centerX.toFixed(1)} ${rightN.bottom.toFixed(1)}" fill="none" stroke="${pairCol}" stroke-width="${strokeMain}" stroke-linecap="round" stroke-linejoin="round" />`);
           bx = (leftN.centerX + rightN.centerX) / 2;
           by = archY;
         }
         badgeParts.push({
           x: bx, y: by, fromId: edge.fromId, toId: edge.toId,
           text: treeEditConnectionsMode ? "✏️ ❤️" : "❤️",
-          borderColor: "var(--partner-rose)", textColor: "var(--partner-rose)"
+          borderColor: pairCol, textColor: pairCol
         });
       }
 
@@ -4991,23 +4992,16 @@
 
         if (pNodes.length === 2 && pNodes[0].genLevel === pNodes[1].genLevel && cNodes.every(c => c.genLevel > pNodes[0].genLevel)) {
           const [pLeft, pRight] = pNodes;
-          const areAdjPartners = explicitPartners(pLeft.person.id, pRight.person.id) &&
-            !positionedNodes.some(n => n.genLevel === pLeft.genLevel && n.person.id !== pLeft.person.id && n.person.id !== pRight.person.id && n.centerX > pLeft.centerX && n.centerX < pRight.centerX);
-          let originX, originY;
-          if (areAdjPartners) {
-            originX = (pLeft.right + pRight.left) / 2;
-            originY = pLeft.centerY;
-            svgParts.push(`<circle cx="${originX.toFixed(1)}" cy="${originY.toFixed(1)}" r="${dotR}" fill="var(--accent-steel)" />`);
-          } else {
-            originX = (pLeft.centerX + pRight.centerX) / 2;
-            originY = pLeft.bottom + 11 * z;
-            for (const pn of [pLeft, pRight]) {
-              svgParts.push(`<path d="M ${pn.centerX.toFixed(1)} ${pn.bottom.toFixed(1)} L ${pn.centerX.toFixed(1)} ${originY.toFixed(1)} L ${originX.toFixed(1)} ${originY.toFixed(1)}" fill="none" stroke="var(--accent-steel)" stroke-width="${strokeSubtle}" stroke-linecap="round" />`);
-              svgParts.push(`<circle cx="${pn.centerX.toFixed(1)}" cy="${pn.bottom.toFixed(1)}" r="${dotR}" fill="var(--accent-steel)" />`);
-            }
+          const originX = (pLeft.centerX + pRight.centerX) / 2;
+          const originY = pLeft.bottom + 12 * z;
+          for (const pn of [pLeft, pRight]) {
+            svgParts.push(`<path d="M ${pn.centerX.toFixed(1)} ${pn.bottom.toFixed(1)} L ${pn.centerX.toFixed(1)} ${originY.toFixed(1)} L ${originX.toFixed(1)} ${originY.toFixed(1)}" fill="none" stroke="var(--accent-steel)" stroke-width="${strokeMain}" stroke-linecap="round" stroke-linejoin="round" />`);
+            svgParts.push(`<circle cx="${pn.centerX.toFixed(1)}" cy="${pn.bottom.toFixed(1)}" r="${dotR}" fill="var(--accent-steel)" />`);
           }
+          svgParts.push(`<circle cx="${originX.toFixed(1)}" cy="${originY.toFixed(1)}" r="${(dotR * 0.85).toFixed(1)}" fill="var(--accent-steel)" />`);
           const minTop = Math.min(...cNodes.map(c => c.top));
-          const channelY = Math.min(Math.max((pLeft.bottom + minTop) / 2 + laneShift, pLeft.bottom + 10 * z), Math.max(pLeft.bottom + 10 * z, minTop - 10 * z));
+          const minChan = originY + 8 * z;
+          const channelY = Math.min(Math.max((originY + minTop) / 2 + laneShift, minChan), Math.max(minChan, minTop - 8 * z));
           for (const cn of cNodes) {
             svgParts.push(`<path d="${buildRoundedDropPath(originX, originY, cn.centerX, cn.top, channelY)}" fill="none" stroke="var(--accent-steel)" stroke-width="${strokeMain}" stroke-linecap="round" stroke-linejoin="round" />`);
             svgParts.push(`<circle cx="${cn.centerX.toFixed(1)}" cy="${cn.top.toFixed(1)}" r="${dotR}" fill="var(--accent-steel)" />`);
@@ -10145,7 +10139,7 @@
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.75",
+        version: "1.0.76",
         createdAt: dateStr,
         state
       };
@@ -10163,7 +10157,7 @@
       const fileName = `Remember-Me-Sicherung-${dateStr}.json`;
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.75",
+        version: "1.0.76",
         createdAt: dateStr,
         state
       };
@@ -10238,7 +10232,7 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.75 gestartet.");
+    addLog("Remember Me v1.0.76 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
   </script>
