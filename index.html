@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.71 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.72 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -1269,6 +1269,7 @@
     }
     const RELATION_PRESETS = [
       "Ehe-Partner von",
+      "Partner von",
       "Kind von"
     ];
 
@@ -2555,7 +2556,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.71</div>
+          <div class="app-title">Remember Me v1.0.72</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -4440,12 +4441,6 @@
         } else if (partnerRel) {
           const ehe = rels.find(r => /^ehe/i.test(r.relationLabel)) || partnerRel;
           edges.push({ personAId: idA, personBId: idB, fromId: ehe.fromPersonId, toId: ehe.toPersonId, label: ehe.relationLabel, kind: "PARTNER" });
-        } else if (siblingRel) {
-          const specSib = rels.find(r => /^bruder/i.test(r.relationLabel) || /^schwester/i.test(r.relationLabel)) || siblingRel;
-          edges.push({ personAId: idA, personBId: idB, fromId: specSib.fromPersonId, toId: specSib.toPersonId, label: specSib.relationLabel, kind: "SIBLING" });
-        } else {
-          const chosen = rels[0];
-          edges.push({ personAId: idA, personBId: idB, fromId: chosen.fromPersonId, toId: chosen.toPersonId, label: chosen.relationLabel, kind: "EXTENDED" });
         }
       }
       // Konsistenz-Normalisierung für Partner-Eltern-Dreiecke:
@@ -10146,7 +10141,7 @@
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.71",
+        version: "1.0.72",
         createdAt: dateStr,
         state
       };
@@ -10164,7 +10159,7 @@
       const fileName = `Remember-Me-Sicherung-${dateStr}.json`;
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.71",
+        version: "1.0.72",
         createdAt: dateStr,
         state
       };
@@ -10239,7 +10234,7 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.71 gestartet.");
+    addLog("Remember Me v1.0.72 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
   </script>

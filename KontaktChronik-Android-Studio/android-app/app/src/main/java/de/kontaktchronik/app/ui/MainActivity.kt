@@ -343,8 +343,12 @@ fun BirthdayCountdownPill(
 
 val RELATION_PRESETS = listOf(
     "Ehe-Partner von",
+    "Partner von",
     "Kind von"
 )
+
+fun isAllowedRelationLabel(label: String): Boolean =
+    isDirectParentLabel(label) || isDirectChildLabel(label) || isPartnerRelation(label)
 
 fun inverseRelationLabel(label: String): String {
     val l = label.trim().lowercase()
@@ -3374,6 +3378,18 @@ fun KontaktChronikApp(
         val savedTheme = appPrefs.getString("theme_mode", null)
         appThemeMode = AppThemeRegistry.byId(savedTheme).id
         hasNotificationPerm = BirthdayNotificationHelper.hasNotificationPermission(context)
+        // Nicht mehr gültige Beziehungsarten automatisch aus der Datenbank entfernen
+        // (nur Ehe-Partner von, Partner von, Kind von / Elternteil von behalten)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            db.getAllRelationsOnce().forEach { rel ->
+                if (!isAllowedRelationLabel(rel.relationLabel)) {
+                    db.deleteRelation(rel)
+                } else if (rel.relationLabel.startsWith("Mutter", true) || rel.relationLabel.startsWith("Vater", true)) {
+                    db.deleteRelation(rel)
+                    db.insertRelation(rel.copy(id = 0, relationLabel = "Elternteil von"))
+                }
+            }
+        }
         if (birthdayPopupEnabled) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPerm) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -3686,7 +3702,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.71",
+                "Remember Me v1.0.72",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4776,7 +4792,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.71")
+                put("version", "1.0.72")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -8624,26 +8640,22 @@ fun FamilyTreeScreen(
             .filter { it.fromPersonId in validIds && it.toPersonId in validIds && it.fromPersonId != it.toPersonId }
             .groupBy { r -> minOf(r.fromPersonId, r.toPersonId) to maxOf(r.fromPersonId, r.toPersonId) }
 
-        val initialEdges = byPair.map { (pair, pairRels) ->
+        val initialEdges = byPair.mapNotNull { (pair, pairRels) ->
             val (idA, idB) = pair
             val parentRel = pairRels.firstOrNull { isDirectParentLabel(it.relationLabel) }
             val childRel = pairRels.firstOrNull { isDirectChildLabel(it.relationLabel) }
             val partnerRel = pairRels.firstOrNull { isPartnerRelation(it.relationLabel) }
-            val siblingRel = pairRels.firstOrNull { isSiblingRelation(it.relationLabel) }
 
             when {
                 parentRel != null -> {
                     val pId = parentRel.fromPersonId
                     val cId = parentRel.toPersonId
-                    val specificParent = pairRels.firstOrNull {
-                        it.fromPersonId == pId && (it.relationLabel.startsWith("Mutter", true) || it.relationLabel.startsWith("Vater", true))
-                    } ?: parentRel
                     CanonicalTreeEdge(
                         personAId = idA,
                         personBId = idB,
-                        fromId = specificParent.fromPersonId,
-                        toId = specificParent.toPersonId,
-                        label = specificParent.relationLabel,
+                        fromId = pId,
+                        toId = cId,
+                        label = "Elternteil von",
                         kind = TreeEdgeKind.PARENT_CHILD,
                         parentId = pId,
                         childId = cId
@@ -8674,30 +8686,7 @@ fun FamilyTreeScreen(
                         kind = TreeEdgeKind.PARTNER
                     )
                 }
-                siblingRel != null -> {
-                    val specSib = pairRels.firstOrNull {
-                        it.relationLabel.startsWith("Bruder", true) || it.relationLabel.startsWith("Schwester", true)
-                    } ?: siblingRel
-                    CanonicalTreeEdge(
-                        personAId = idA,
-                        personBId = idB,
-                        fromId = specSib.fromPersonId,
-                        toId = specSib.toPersonId,
-                        label = specSib.relationLabel,
-                        kind = TreeEdgeKind.SIBLING
-                    )
-                }
-                else -> {
-                    val chosen = pairRels.first()
-                    CanonicalTreeEdge(
-                        personAId = idA,
-                        personBId = idB,
-                        fromId = chosen.fromPersonId,
-                        toId = chosen.toPersonId,
-                        label = chosen.relationLabel,
-                        kind = TreeEdgeKind.EXTENDED
-                    )
-                }
+                else -> null
             }
         }.toMutableList()
 
