@@ -39,6 +39,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -56,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -1617,6 +1620,13 @@ fun ContactSearchDropdown(
                     onDismissRequest = { internalExpanded = false },
                     properties = DialogProperties(usePlatformDefaultWidth = false)
                 ) {
+                    val searchFocusRequester = remember { FocusRequester() }
+                    val keyboardController = LocalSoftwareKeyboardController.current
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(120)
+                        runCatching { searchFocusRequester.requestFocus() }
+                        keyboardController?.show()
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1692,7 +1702,9 @@ fun ContactSearchDropdown(
                                         }
                                     },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(searchFocusRequester)
                                 )
 
                                 AlphabetQuickBar(
@@ -3702,7 +3714,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.74",
+                "Remember Me v1.0.75",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4792,7 +4804,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.74")
+                put("version", "1.0.75")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -9530,8 +9542,8 @@ fun FamilyTreeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             InfoHintIcon(
-                                title = "Stammbaum & Linien",
-                                text = "Linien-Farben:\n• Blau (━━): Eltern ↔ Kind\n• Rosa (━❤️━): Partner / Ehe\n• Grün (━🤝━): Geschwister\n• Violett (╌╌): Weitere Familie\n\nBedienung:\n• Mit 1 Finger ziehen, mit 2 Fingern zoomen.\n• Über „✏️ Linien“ Verbindungen antippen oder 2 Personen nacheinander wählen."
+                                title = "Stammbaum",
+                                text = "Linien-Farben:\n• Blau (━━): Eltern ↔ Kind\n• Rosa (━❤️━): Partner / Ehe\n\nBedienung:\n• Mit 1 Finger verschieben, mit 2 Fingern zoomen.\n• Über „+ Neu“ oder „📋“ Verbindungen anlegen, ändern oder trennen."
                             )
                         }
                         Text(
@@ -9557,7 +9569,7 @@ fun FamilyTreeScreen(
                 showInlineAlphabet = true
             )
 
-            // Kompakte 1-Zeilen-Werkzeug- & Zoom-Leiste
+            // Kompakte 1-Zeilen-Werkzeugleiste (Zoomen per 2-Finger-Geste)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -9565,36 +9577,6 @@ fun FamilyTreeScreen(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .background(
-                            if (editConnectionsMode) AccentSteel else BtnBg,
-                            RoundedCornerShape(6.dp)
-                        )
-                        .border(
-                            1.dp,
-                            if (editConnectionsMode) AccentSteel else BorderSlate,
-                            RoundedCornerShape(6.dp)
-                        )
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable {
-                            editConnectionsMode = !editConnectionsMode
-                            firstPickedPersonId = null
-                        }
-                        .padding(horizontal = 9.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (editConnectionsMode) "✓ Linien" else "✏️ Linien",
-                        color = if (editConnectionsMode) Color.White else TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        style = CenteredPillTextStyle,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
                 CompactButton("+ Neu") {
                     val defaultOther = sortedPersons.firstOrNull { it.id != rootPerson.id }?.id ?: -1L
                     if (defaultOther > 0L) {
@@ -9608,17 +9590,6 @@ fun FamilyTreeScreen(
                     }
                 }
 
-                CompactButton("➖") {
-                    treeZoom = (treeZoom - 0.15f).coerceIn(0.35f, 2.0f)
-                }
-                CompactButton("$zoomPct%") {
-                    treeZoom = 1.0f
-                    treePanX = 0f
-                    treePanY = 0f
-                }
-                CompactButton("➕") {
-                    treeZoom = (treeZoom + 0.15f).coerceIn(0.35f, 2.0f)
-                }
                 CompactButton("⛶") {
                     val widthScale = if (maxRowCount > 2) 2.35f / maxRowCount else 0.95f
                     val heightScale = if (levelCount > 3) 3.2f / levelCount else 1.0f
