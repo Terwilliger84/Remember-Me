@@ -3714,7 +3714,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.76",
+                "Remember Me v1.0.77",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4804,7 +4804,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.76")
+                put("version", "1.0.77")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -8834,6 +8834,13 @@ fun FamilyTreeScreen(
                 ((it.personAId == idA && it.personBId == idB) || (it.personAId == idB && it.personBId == idA))
         }
 
+    fun explicitMarried(idA: Long, idB: Long): Boolean =
+        treeEdges.any {
+            it.kind == TreeEdgeKind.PARTNER &&
+                it.label.startsWith("Ehe", true) &&
+                ((it.personAId == idA && it.personBId == idB) || (it.personAId == idB && it.personBId == idA))
+        }
+
     fun explicitSiblings(idA: Long, idB: Long): Boolean =
         treeEdges.any {
             it.kind == TreeEdgeKind.SIBLING &&
@@ -9089,6 +9096,7 @@ fun FamilyTreeScreen(
                 } else {
                     val prev = orderedGen0[idx - 1]
                     val baseGap = when {
+                        explicitMarried(prev.id, p.id) -> 0f
                         explicitPartners(prev.id, p.id) -> partnerGap
                         explicitSiblings(prev.id, p.id) || directParentsOf(prev.id).any { it in directParentsOf(p.id) } -> siblingGap
                         else -> groupGap
@@ -9108,12 +9116,16 @@ fun FamilyTreeScreen(
             rawMembersByGen[0] = orderedGen0
         }
 
+        fun pairGapOf(idA: Long, idB: Long): Float =
+            if (explicitMarried(idA, idB)) 0f else partnerGap
+
         data class RowUnit(
             val members: List<PersonEntity>,
             var centerX: Float,
             val hasVerticalAnchor: Boolean
         ) {
-            val width: Float get() = if (members.size == 2) 2f * nodeW + partnerGap else nodeW
+            val width: Float
+                get() = if (members.size == 2) 2f * nodeW + pairGapOf(members[0].id, members[1].id) else nodeW
             val halfW: Float get() = width / 2f
         }
 
@@ -9213,8 +9225,9 @@ fun FamilyTreeScreen(
                 if (u.members.size == 2) {
                     val leftP = u.members[0]
                     val rightP = u.members[1]
-                    xCenter[leftP.id] = u.centerX - (nodeW + partnerGap) / 2f
-                    xCenter[rightP.id] = u.centerX + (nodeW + partnerGap) / 2f
+                    val pGap = pairGapOf(leftP.id, rightP.id)
+                    xCenter[leftP.id] = u.centerX - (nodeW + pGap) / 2f
+                    xCenter[rightP.id] = u.centerX + (nodeW + pGap) / 2f
                     finalRowOrder.add(leftP)
                     finalRowOrder.add(rightP)
                 } else {
@@ -9289,7 +9302,9 @@ fun FamilyTreeScreen(
                     if (connectedUpper.isNotEmpty()) connectedUpper.average().toFloat() else 0f
                 }
 
-                val widths = groupList.map { (mList, _) -> if (mList.size == 2) 2f * nodeW + partnerGap else nodeW }
+                val widths = groupList.map { (mList, _) ->
+                    if (mList.size == 2) 2f * nodeW + pairGapOf(mList[0].id, mList[1].id) else nodeW
+                }
                 val totalGroupW = widths.sum() + siblingGap * (groupList.size - 1).coerceAtLeast(0)
                 var curLeft = anchorX - totalGroupW / 2f
                 groupList.forEachIndexed { i, (mList, pIds) ->
@@ -9307,8 +9322,9 @@ fun FamilyTreeScreen(
                 if (u.members.size == 2) {
                     val leftP = u.members[0]
                     val rightP = u.members[1]
-                    xCenter[leftP.id] = u.centerX - (nodeW + partnerGap) / 2f
-                    xCenter[rightP.id] = u.centerX + (nodeW + partnerGap) / 2f
+                    val pGap = pairGapOf(leftP.id, rightP.id)
+                    xCenter[leftP.id] = u.centerX - (nodeW + pGap) / 2f
+                    xCenter[rightP.id] = u.centerX + (nodeW + pGap) / 2f
                     finalRowOrder.add(leftP)
                     finalRowOrder.add(rightP)
                 } else {
@@ -9376,7 +9392,7 @@ fun FamilyTreeScreen(
                             fromId = edge.fromId,
                             toId = edge.toId,
                             label = edge.label,
-                            badgeText = if (editConnectionsMode) "✏️ ❤️" else "❤️",
+                            badgeText = if (edge.label.startsWith("Ehe", true)) "💍" else "❤️",
                             accentColor = if (edge.label.startsWith("Ehe", true)) TreeGreen else AccentSteel,
                             alwaysVisible = true
                         )
@@ -9787,17 +9803,19 @@ fun FamilyTreeScreen(
                                 it.centerX > leftN.centerX && it.centerX < rightN.centerX
                         }
                         if (leftN.genLevel == rightN.genLevel && !betweenExists) {
-                            val p1 = Offset(leftN.right.dp.toPx(), leftN.centerY.dp.toPx())
-                            val p2 = Offset(rightN.left.dp.toPx(), rightN.centerY.dp.toPx())
-                            drawLine(
-                                color = pairCol,
-                                start = p1,
-                                end = p2,
-                                strokeWidth = strokeMain,
-                                cap = StrokeCap.Round
-                            )
-                            drawCircle(pairCol, radius = dotRadius, center = p1)
-                            drawCircle(pairCol, radius = dotRadius, center = p2)
+                            if (rightN.left - leftN.right > 2f) {
+                                val p1 = Offset(leftN.right.dp.toPx(), leftN.centerY.dp.toPx())
+                                val p2 = Offset(rightN.left.dp.toPx(), rightN.centerY.dp.toPx())
+                                drawLine(
+                                    color = pairCol,
+                                    start = p1,
+                                    end = p2,
+                                    strokeWidth = strokeMain,
+                                    cap = StrokeCap.Round
+                                )
+                                drawCircle(pairCol, radius = dotRadius, center = p1)
+                                drawCircle(pairCol, radius = dotRadius, center = p2)
+                            }
                         } else {
                             val archY = (maxOf(leftN.bottom, rightN.bottom) + 14f * z).dp.toPx()
                             val sx = leftN.centerX.dp.toPx()
