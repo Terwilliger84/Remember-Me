@@ -246,11 +246,13 @@
       border: 2px dashed rgba(251,191,36,0.65);
     }
     .target-name {
-      font-size: 28px;
+      font-size: clamp(21px, 6vw, 27px);
       font-weight: 900;
       color: var(--gold);
       margin: 6px 0 4px;
-      line-height: 1.2;
+      line-height: 1.25;
+      word-break: break-word;
+      overflow-wrap: anywhere;
     }
     .wish-box {
       background: rgba(15,23,42,0.75);
@@ -446,6 +448,140 @@
       background: rgba(15, 23, 42, 0.45);
       line-height: 1.4;
     }
+    .reveal-card {
+      padding: 0;
+      overflow: hidden;
+      border: 2px solid var(--gold);
+      background: linear-gradient(180deg, rgba(251, 191, 36, 0.16) 0%, var(--card) 38%);
+      box-shadow: 0 8px 24px rgba(251, 191, 36, 0.18);
+    }
+    .reveal-header {
+      padding: 13px 14px 11px;
+      background: linear-gradient(135deg, rgba(251, 191, 36, 0.26), rgba(245, 158, 11, 0.08));
+      border-bottom: 1.5px solid rgba(251, 191, 36, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .reveal-header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .reveal-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(251, 191, 36, 0.28);
+      border: 1px solid rgba(253, 224, 71, 0.85);
+      color: #fef3c7;
+    }
+    .reveal-count {
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      color: #fde68a;
+    }
+    .reveal-title {
+      font-size: 18px;
+      font-weight: 900;
+      color: #fff;
+      line-height: 1.25;
+      margin-top: 2px;
+    }
+    .reveal-sub {
+      font-size: 13px;
+      color: #fef3c7;
+      line-height: 1.35;
+    }
+    .reveal-list {
+      padding: 12px 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .reveal-pair-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1.5px solid rgba(148, 163, 184, 0.28);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .reveal-pair-card.is-mine {
+      border-color: rgba(251, 191, 36, 0.75);
+      background: rgba(251, 191, 36, 0.10);
+    }
+    .reveal-pair-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: rgba(251, 191, 36, 0.20);
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      color: #fde68a;
+      font-size: 12px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .reveal-pair-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .reveal-person-row {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .reveal-person-icon { font-size: 14px; flex-shrink: 0; }
+    .reveal-person-name {
+      font-size: 15.5px;
+      font-weight: 800;
+      line-height: 1.3;
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    .reveal-giver-name { color: #f8fafc; }
+    .reveal-receiver-name { color: #fde68a; }
+    .reveal-you-tag {
+      font-size: 10.5px;
+      font-weight: 900;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.25);
+      border: 1px solid rgba(16, 185, 129, 0.75);
+      color: #a7f3d0;
+      white-space: nowrap;
+    }
+    .reveal-arrow-row {
+      font-size: 11.5px;
+      font-weight: 800;
+      color: #94a3b8;
+      padding-left: 20px;
+      line-height: 1.2;
+    }
     .chat-send-btn {
       flex-shrink: 0;
       width: 44px;
@@ -495,7 +631,7 @@
       <div style="font-weight:800; font-size:18px;">Wichtel-Seite wird geöffnet…</div>
     </div>
   </div>
-  <div style="text-align:center; font-size:11px; color:#64748b; padding:6px 0 18px;">Wichtel-Portal v1.0.80</div>
+  <div style="text-align:center; font-size:11px; color:#64748b; padding:6px 0 18px;">Wichtel-Portal v1.0.81</div>
   <div id="toast-root"></div>
   <div id="info-root"></div>
 
@@ -690,6 +826,48 @@
       return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
     }
 
+    function normalizeRevealTime(raw) {
+      const s = String(raw || "").trim();
+      const m = s.match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return "";
+      const hh = Number(m[1]);
+      const mm = Number(m[2]);
+      if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return "";
+      return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+    }
+
+    function extractRevealDateAndTime(rm) {
+      if (!rm) return { dateIso: "", timeStr: "" };
+      const rawDate = String(rm.revealDateIso || "").trim();
+      let dateIso = "";
+      let embeddedTime = "";
+      const dtMatch = rawDate.match(/^(\d{4}-\d{2}-\d{2})(?:[T\s]+(\d{1,2}:\d{2}))?/);
+      if (dtMatch) {
+        dateIso = dtMatch[1];
+        embeddedTime = dtMatch[2] || "";
+      }
+      const timeStr = normalizeRevealTime(rm.revealTime) || normalizeRevealTime(embeddedTime);
+      return { dateIso, timeStr };
+    }
+
+    function parseRevealTimestamp(rm) {
+      const { dateIso, timeStr } = extractRevealDateAndTime(rm);
+      if (!dateIso) return null;
+      const [y, m, d] = dateIso.split("-").map(Number);
+      const effectiveTime = timeStr || "00:00";
+      const [hh, mm] = effectiveTime.split(":").map(Number);
+      const dt = new Date(y, m - 1, d, hh, mm, 0, 0);
+      const ts = dt.getTime();
+      return Number.isFinite(ts) ? ts : null;
+    }
+
+    function formatRevealDateTime(rm) {
+      const { dateIso, timeStr } = extractRevealDateAndTime(rm);
+      if (!dateIso) return "Weihnachten";
+      const deDate = formatDeDate(dateIso);
+      return timeStr ? `${deDate} · ${timeStr} Uhr` : deDate;
+    }
+
     function showToast(msg) {
       const root = document.getElementById("toast-root");
       root.innerHTML = `<div class="toast">${esc(msg)}</div>`;
@@ -721,6 +899,7 @@
       swReg: null,
       lastCloudSig: "",
       lastPollTs: 0,
+      lastRenderedRevealed: false,
       errorMsg: ""
     };
 
@@ -1206,10 +1385,8 @@
     function isRoundRevealedForAll() {
       if (!state.roundMeta) return false;
       if (state.roundMeta.forceRevealed) return true;
-      const rev = (state.roundMeta.revealDateIso || "").trim();
-      if (!rev || rev.length < 10) return false;
-      const today = new Date().toISOString().slice(0, 10);
-      return today >= rev;
+      const ts = parseRevealTimestamp(state.roundMeta);
+      return ts !== null && Date.now() >= ts;
     }
 
     function renderPreservingInputs() {
@@ -1371,6 +1548,72 @@
       `;
     }
 
+    function renderRevealResultsCard() {
+      if (!isRoundRevealedForAll() || !state.roundMeta) return "";
+      const rm = state.roundMeta;
+      const revealTs = parseRevealTimestamp(rm);
+      const forcedBeforeTime = Boolean(rm.forceRevealed && (revealTs === null || Date.now() < revealTs));
+      const subText = forcedBeforeTime
+        ? "🔓 Vorzeitig durch Admin freigegeben"
+        : `📅 Veröffentlicht ab ${esc(formatRevealDateTime(rm))}`;
+
+      const allPairs = [...state.partsByPid.values()].map(p => {
+        try {
+          const b = unsealWichtelBox(p.sealedBox, state.roundId, p.pid);
+          const receiverPid = Number(b.targetPid || 0);
+          const targetPart = receiverPid ? state.partsByPid.get(receiverPid) : null;
+          return {
+            giverPid: Number(p.pid),
+            giver: String(p.name || ""),
+            receiverPid,
+            receiver: String(targetPart ? targetPart.name : (b.targetName || ""))
+          };
+        } catch {
+          return null;
+        }
+      }).filter(Boolean).sort((a, b) => a.giver.localeCompare(b.giver, "de"));
+
+      if (allPairs.length === 0) return "";
+
+      return `
+        <div class="card reveal-card">
+          <div class="reveal-header">
+            <div class="reveal-header-top">
+              <span class="reveal-badge">🎉 Offizielle Auflösung</span>
+              <span class="reveal-count">${allPairs.length} ${allPairs.length === 1 ? "Paarung" : "Paarungen"}</span>
+            </div>
+            <div class="reveal-title">Ziehungsergebnisse</div>
+            <div class="reveal-sub">${subText}</div>
+          </div>
+          <div class="reveal-list">
+            ${allPairs.map((pr, idx) => {
+              const isGiverMe = state.unlockedPid > 0 && pr.giverPid === state.unlockedPid;
+              const isReceiverMe = state.unlockedPid > 0 && pr.receiverPid === state.unlockedPid;
+              const isMine = isGiverMe || isReceiverMe;
+              return `
+                <div class="reveal-pair-card${isMine ? " is-mine" : ""}">
+                  <span class="reveal-pair-num">${idx + 1}</span>
+                  <div class="reveal-pair-body">
+                    <div class="reveal-person-row">
+                      <span class="reveal-person-icon">🎅</span>
+                      <span class="reveal-person-name reveal-giver-name">${esc(pr.giver)}</span>
+                      ${isGiverMe ? `<span class="reveal-you-tag">Du</span>` : ""}
+                    </div>
+                    <div class="reveal-arrow-row">↓ beschenkt</div>
+                    <div class="reveal-person-row">
+                      <span class="reveal-person-icon">🎁</span>
+                      <span class="reveal-person-name reveal-receiver-name">${esc(pr.receiver)}</span>
+                      ${isReceiverMe ? `<span class="reveal-you-tag">Du</span>` : ""}
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      `;
+    }
+
     function render() {
       const app = document.getElementById("app");
       if (state.errorMsg) {
@@ -1386,7 +1629,10 @@
       if (!state.roundMeta) return;
 
       const rm = state.roundMeta;
-      const revealFormatted = formatDeDate(rm.revealDateIso) || "Weihnachten";
+      const revealFormatted = formatRevealDateTime(rm);
+      const revealedNow = isRoundRevealedForAll();
+      state.lastRenderedRevealed = revealedNow;
+      const revealAllHtml = revealedNow ? renderRevealResultsCard() : "";
       const headerHtml = `
         <div class="hero">
           <h1 class="hero-title">🎄 ${esc(rm.groupName)}</h1>
@@ -1404,7 +1650,7 @@
         if (state.selectedLoginPid) {
           const sel = state.partsByPid.get(state.selectedLoginPid);
           const hasPin = Boolean(sel && sel.pinHash);
-          app.innerHTML = headerHtml + `
+          app.innerHTML = headerHtml + revealAllHtml + `
             <div class="card" style="display:flex; flex-direction:column; gap:10px;">
               <div class="title-row">
                 <div class="title-left">
@@ -1434,18 +1680,18 @@
           return;
         }
 
-        app.innerHTML = headerHtml + `
+        app.innerHTML = headerHtml + revealAllHtml + `
           <div class="card">
             <div class="title-row">
               <div class="title-left">
-                <div class="section-title">👤 Name wählen</div>
-                ${infoBtn("login_help", "Los öffnen", "Tippe auf deinen eigenen Namen, um dein persönliches Wichtel-Los zu sehen.")}
+                <div class="section-title">${revealedNow ? "👤 Persönliches Los & Chats öffnen" : "👤 Name wählen"}</div>
+                ${infoBtn("login_help", "Los öffnen", "Tippe auf deinen eigenen Namen, um dein persönliches Wichtel-Los und deine Chats zu sehen.")}
               </div>
             </div>
             <div class="member-grid">
               ${roster.map(p => `
                 <div class="member-row" onclick="state.selectedLoginPid=${p.pid}; render();">
-                  <div style="font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🎄 ${esc(p.name)}</div>
+                  <div style="font-weight:800; word-break:break-word; overflow-wrap:anywhere; line-height:1.3;">🎄 ${esc(p.name)}</div>
                   <span style="font-size:13.5px; color:var(--gold); font-weight:800; white-space:nowrap; flex-shrink:0;">Öffnen →</span>
                 </div>
               `).join("")}
@@ -1481,19 +1727,19 @@
       const drawnAndTargetWishHtml = `
         <div class="card" style="display:flex; flex-direction:column; gap:10px;">
           <div class="gift-banner" style="padding:14px 12px;">
-            <div style="display:flex; align-items:center; justify-content:center; gap:6px; margin-bottom:2px;">
-              <span style="font-size:14px; font-weight:800; color:var(--muted); white-space:nowrap;">Hallo ${esc(myFirstName)} · Du beschenkst:</span>
-              ${infoBtn("secret_info", "Geheimes Wichtel-Los", `Du hast ${targetName} gezogen. Bitte behalte das bis zur Bescherung am ${revealFormatted} für dich!`)}
+            <div style="display:flex; align-items:center; justify-content:center; gap:6px; margin-bottom:2px; flex-wrap:wrap;">
+              <span style="font-size:14px; font-weight:800; color:var(--muted);">Hallo ${esc(myFirstName)} · Du beschenkst:</span>
+              ${infoBtn("secret_info", "Geheimes Wichtel-Los", `Du hast ${targetName} gezogen. Bitte behalte das bis zur Auflösung (${revealFormatted}) für dich!`)}
             </div>
-            <div class="target-name" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🎁 ${esc(targetName)}</div>
+            <div class="target-name">🎁 ${esc(targetName)}</div>
 
             <div class="wish-box" style="padding:11px 12px; margin-top:10px;">
               <div class="title-row" style="margin-bottom:4px;">
                 <div class="title-left">
-                  <div style="font-size:15px; font-weight:800; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                    📋 Wunschliste (${esc(targetFirstName)})
+                  <div style="font-size:15px; font-weight:800; color:#fff; word-break:break-word; overflow-wrap:anywhere; line-height:1.3;">
+                    📋 Wunschliste (${esc(targetName)})
                   </div>
-                  ${!hasAnyTargetWish ? infoBtn("target_wish_empty", "Noch kein Wunsch", `Sobald ${targetFirstName} einen Wunsch einträgt, erscheint er automatisch hier und du erhältst eine Handy-Meldung.`) : ""}
+                  ${!hasAnyTargetWish ? infoBtn("target_wish_empty", "Noch kein Wunsch", `Sobald ${targetName} einen Wunsch einträgt, erscheint er automatisch hier und du erhältst eine Handy-Meldung.`) : ""}
                 </div>
               </div>
               ${hasAnyTargetWish ? `
@@ -1598,43 +1844,19 @@
         </div>
       `;
 
-      // Offizielle Auflösung (falls freigegeben)
-      let revealAllHtml = "";
-      if (isRoundRevealedForAll()) {
-        const allPairs = [...state.partsByPid.values()].map(p => {
-          try {
-            const b = unsealWichtelBox(p.sealedBox, state.roundId, p.pid);
-            return { giver: p.name, receiver: b.targetName };
-          } catch {
-            return null;
-          }
-        }).filter(Boolean);
-        revealAllHtml = `
-          <div class="card highlight-alert">
-            <div class="section-title" style="color:var(--gold);">🎉 Auflösung</div>
-            <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
-              ${allPairs.map(pr => `
-                <div style="background:var(--card-soft); padding:9px 11px; border-radius:10px; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                  🎅 <b>${esc(pr.giver)}</b> ➔ 🎁 <b>${esc(pr.receiver)}</b>
-                </div>
-              `).join("")}
-            </div>
-          </div>
-        `;
-      }
-
       const switchFooterHtml = !state.openedViaDirectLink
         ? `<div style="text-align:center;"><button class="btn small" style="background:transparent; color:var(--muted); border:none;" onclick="logoutSwitchPerson()">👤 Wechseln</button></div>`
         : "";
 
+      // Offizielle Auflösung wird nun oben (renderRevealResultsCard) prominent auf allen Links gezeigt
       app.innerHTML =
         headerHtml +
         renderPushNotificationBox() +
+        revealAllHtml +
         drawnAndTargetWishHtml +
         unifiedChatHtml +
         santaChatHtml +
         myOwnWishHtml +
-        revealAllHtml +
         switchFooterHtml +
         renderPushPopupOverlay();
       scrollUnifiedChatToBottom();
@@ -1643,16 +1865,25 @@
     initServiceWorkerAndPushState();
     loadRoundData(false, true);
 
-    // Sparsamer 1-Read-Hintergrundcheck alle 45s falls Seite offen ist
+    // Sparsamer Check: alle 15s lokal prüfen, ob der Veröffentlichungszeitpunkt erreicht wurde,
+    // und alle 45s per 1-Read-Poll auf Cloud-Änderungen (z. B. forceRevealed / Zeitänderung) prüfen – auf allen Links!
     setInterval(() => {
-      if (document.visibilityState !== "visible" || !state.roundId || !state.unlockedPid) return;
+      if (document.visibilityState !== "visible" || !state.roundId) return;
+      if (state.roundMeta && isRoundRevealedForAll() !== state.lastRenderedRevealed) {
+        if (state.unlockedPid) renderPreservingInputs();
+        else render();
+      }
       if (Date.now() - (state.lastPollTs || 0) >= 45000) {
         loadRoundData(true, false);
       }
-    }, 20000);
+    }, 15000);
 
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && state.roundId && state.unlockedPid) {
+      if (document.visibilityState === "visible" && state.roundId) {
+        if (state.roundMeta && isRoundRevealedForAll() !== state.lastRenderedRevealed) {
+          if (state.unlockedPid) renderPreservingInputs();
+          else render();
+        }
         loadRoundData(true, false);
       }
     });

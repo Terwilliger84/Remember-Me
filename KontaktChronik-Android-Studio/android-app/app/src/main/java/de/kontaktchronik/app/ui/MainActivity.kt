@@ -91,6 +91,8 @@ import org.json.JSONObject
 import java.io.File
 import java.text.Normalizer
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -2331,6 +2333,7 @@ data class WichtelGroup(
     val motto: String = "🎁 Klassisches Wichteln",
     val budget: String = "25 €",
     val revealDateIso: String = "${LocalDate.now().year}-12-24",
+    val revealTime: String = "",
     val reminderDaysBefore: Int = 7,
     val excludeCouples: Boolean = true,
     val excludeLastYear: Boolean = true,
@@ -2385,6 +2388,7 @@ fun parseWichtelGroupsJson(raw: String?): List<WichtelGroup> {
                 motto = obj.optString("motto", "🎁 Klassisches Wichteln"),
                 budget = obj.optString("budget", "25 €"),
                 revealDateIso = obj.optString("revealDateIso", "${LocalDate.now().year}-12-24"),
+                revealTime = obj.optString("revealTime", ""),
                 reminderDaysBefore = obj.optInt("reminderDaysBefore", 7),
                 excludeCouples = obj.optBoolean("excludeCouples", true),
                 excludeLastYear = obj.optBoolean("excludeLastYear", true),
@@ -2411,6 +2415,7 @@ fun serializeWichtelGroupsJson(groups: List<WichtelGroup>): String {
                 put("motto", g.motto)
                 put("budget", g.budget)
                 put("revealDateIso", g.revealDateIso)
+                put("revealTime", g.revealTime)
                 put("reminderDaysBefore", g.reminderDaysBefore)
                 put("excludeCouples", g.excludeCouples)
                 put("excludeLastYear", g.excludeLastYear)
@@ -3714,7 +3719,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.80",
+                "Remember Me v1.0.81",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4804,7 +4809,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.80")
+                put("version", "1.0.81")
                 put("themeMode", appThemeMode)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
@@ -11560,12 +11565,13 @@ fun WichtelScreen(
                 motto = g.motto,
                 budget = g.budget,
                 revealDateIso = g.revealDateIso,
+                revealTime = g.revealTime,
                 forceRevealed = g.forceRevealed,
                 slots = slots
             )
             isCloudBusy = false
             if (ok) {
-                val nowTime = java.time.LocalTime.now().let { "%02d:%02d".format(it.hour, it.minute) }
+                val nowTime = LocalTime.now().let { "%02d:%02d".format(it.hour, it.minute) }
                 onSaveGroups(
                     latestGroups.map {
                         if (it.id == g.id) it.copy(cloudSyncedAt = nowTime) else it
@@ -11584,10 +11590,30 @@ fun WichtelScreen(
         }
     }
 
+    fun normalizeRevealTime(raw: String): String {
+        val m = Regex("^(\\d{1,2}):(\\d{2})$").matchEntire(raw.trim()) ?: return ""
+        val h = m.groupValues[1].toIntOrNull() ?: return ""
+        val min = m.groupValues[2].toIntOrNull() ?: return ""
+        if (h !in 0..23 || min !in 0..59) return ""
+        return "%02d:%02d".format(h, min)
+    }
+
+    fun formatRevealDateTime(dateIso: String, timeStr: String): String {
+        val deDate = formatIsoToDdMmYyyy(dateIso)
+        if (deDate.isBlank()) return "Weihnachten"
+        val cleanTime = normalizeRevealTime(timeStr)
+        return if (cleanTime.isNotBlank()) "$deDate, $cleanTime Uhr" else deDate
+    }
+
     fun isGroupRevealed(g: WichtelGroup): Boolean {
         if (g.forceRevealed) return true
-        val todayStr = LocalDate.now().toString()
-        return g.revealDateIso.isNotBlank() && todayStr >= g.revealDateIso
+        val dateStr = g.revealDateIso.trim().take(10)
+        if (dateStr.length < 10) return false
+        return runCatching {
+            val date = LocalDate.parse(dateStr)
+            val time = LocalTime.parse(normalizeRevealTime(g.revealTime).ifBlank { "00:00" })
+            !LocalDateTime.now().isBefore(LocalDateTime.of(date, time))
+        }.getOrDefault(false)
     }
 
     fun getHistoricalTargetsForParticipant(part: WichtelParticipant): List<Pair<Int, String>> {
@@ -11730,6 +11756,7 @@ fun WichtelScreen(
             motto = entry.motto.ifBlank { "🎁 Klassisches Wichteln" },
             budget = entry.budget.ifBlank { "25 €" },
             revealDateIso = "$nextYear-12-24",
+            revealTime = "18:00",
             reminderDaysBefore = 7,
             excludeCouples = true,
             excludeLastYear = true,
@@ -11879,7 +11906,7 @@ fun WichtelScreen(
 
     fun buildWhatsAppGroupPortalInvite(g: WichtelGroup): String {
         val link = WichtelCloudSync.buildGroupPortalUrl(g.cloudRoundId)
-        val revealStr = formatIsoToDdMmYyyy(g.revealDateIso).ifBlank { "Weihnachten" }
+        val revealStr = formatRevealDateTime(g.revealDateIso, g.revealTime)
         return buildString {
             append("🎄🎁 *Unsere Wichtelrunde „${g.groupName}“ ist ausgelost!*\n")
             append("🎭 Motto: ${g.motto}" + if (g.budget.isNotBlank()) " • 💶 Budget: ${g.budget}" else "")
@@ -11900,7 +11927,7 @@ fun WichtelScreen(
 
     fun buildDirectMemberWhatsAppInvite(g: WichtelGroup, member: WichtelParticipant, plainText: Boolean = false): String {
         val link = WichtelCloudSync.buildDirectMemberPortalUrl(g.cloudRoundId, member.cloudPid, member.directToken)
-        val revealStr = formatIsoToDdMmYyyy(g.revealDateIso).ifBlank { "Weihnachten" }
+        val revealStr = formatRevealDateTime(g.revealDateIso, g.revealTime)
         val firstName = member.name.trim().substringBefore(" ").ifBlank { member.name }
         val b = if (plainText) "" else "*"
         return buildString {
@@ -12132,6 +12159,7 @@ fun WichtelScreen(
                     motto = "🎁 Klassisches Wichteln",
                     budget = "25 €",
                     revealDateIso = "${LocalDate.now().year}-12-24",
+                    revealTime = "18:00",
                     reminderDaysBefore = 7,
                     excludeCouples = true,
                     excludeLastYear = true
@@ -12172,7 +12200,7 @@ fun WichtelScreen(
         }
 
         val revealed = activeGroup?.let { isGroupRevealed(it) } ?: false
-        val revealDateFormatted = activeGroup?.let { formatIsoToDdMmYyyy(it.revealDateIso).ifBlank { "24.12." } } ?: "24.12."
+        val revealDateFormatted = activeGroup?.let { formatRevealDateTime(it.revealDateIso, it.revealTime) } ?: "24.12."
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -12219,6 +12247,7 @@ fun WichtelScreen(
                                 motto = "🎁 Klassisches Wichteln",
                                 budget = "25 €",
                                 revealDateIso = "${LocalDate.now().year}-12-24",
+                                revealTime = "18:00",
                                 reminderDaysBefore = 7,
                                 excludeCouples = true,
                                 excludeLastYear = true
@@ -12599,27 +12628,73 @@ fun WichtelScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(BgSlate, RoundedCornerShape(8.dp))
+                                    .background(BgSlate, RoundedCornerShape(10.dp))
+                                    .border(1.dp, WarnAmber, RoundedCornerShape(10.dp))
                                     .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Aufgelöst ($revealDateFormatted)",
-                                    color = AccentSteel,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = "🎉 Ziehungsergebnisse ($revealDateFormatted)",
+                                    color = WarnAmber,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    softWrap = true
                                 )
-                                activeGroup.participants.forEach { p ->
-                                    val t = activeGroup.participants.find { it.id == p.drawnTargetId }
-                                    Text(
-                                        text = "${p.name} → ${t?.name ?: "?"}",
-                                        color = TextPrimary,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                activeGroup.participants
+                                    .sortedBy { it.name.lowercase() }
+                                    .forEachIndexed { idx, p ->
+                                        val t = activeGroup.participants.find { it.id == p.drawnTargetId }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(CardSlate, RoundedCornerShape(8.dp))
+                                                .border(1.dp, BorderSlate, RoundedCornerShape(8.dp))
+                                                .padding(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(WarnAmber.copy(alpha = 0.2f))
+                                                    .border(1.dp, WarnAmber, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${idx + 1}",
+                                                    color = WarnAmber,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "🎅 ${p.name}",
+                                                    color = TextPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    softWrap = true
+                                                )
+                                                Text(
+                                                    text = "↓ beschenkt",
+                                                    color = TextMuted,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(start = 18.dp)
+                                                )
+                                                Text(
+                                                    text = "🎁 ${t?.name ?: "?"}",
+                                                    color = WarnAmber,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    softWrap = true
+                                                )
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
@@ -13029,9 +13104,7 @@ fun WichtelScreen(
                                                 "🎁 ${pr.giverName} ➔ ${pr.receiverName}",
                                                 color = TextPrimary,
                                                 fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis,
+                                                softWrap = true,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Text(
@@ -13414,6 +13487,7 @@ fun WichtelScreen(
         var gMotto by remember(eg) { mutableStateOf(eg.motto) }
         var gBudget by remember(eg) { mutableStateOf(eg.budget) }
         var gReveal by remember(eg) { mutableStateOf(formatIsoToDdMmYyyy(eg.revealDateIso)) }
+        var gRevealTime by remember(eg) { mutableStateOf(eg.revealTime) }
         var gReminder by remember(eg) { mutableStateOf(eg.reminderDaysBefore.toString()) }
         var gCouples by remember(eg) { mutableStateOf(eg.excludeCouples) }
         var gLastYear by remember(eg) { mutableStateOf(eg.excludeLastYear) }
@@ -13425,6 +13499,7 @@ fun WichtelScreen(
                 motto = gMotto,
                 budget = gBudget.trim(),
                 revealDateIso = normalizeDateInputToIso(gReveal).ifBlank { "${LocalDate.now().year}-12-24" },
+                revealTime = normalizeRevealTime(gRevealTime),
                 reminderDaysBefore = gReminder.toIntOrNull() ?: 7,
                 excludeCouples = gCouples,
                 excludeLastYear = gLastYear,
@@ -13455,6 +13530,7 @@ fun WichtelScreen(
                         motto = finalGroup.motto,
                         budget = finalGroup.budget,
                         revealDateIso = finalGroup.revealDateIso,
+                        revealTime = finalGroup.revealTime,
                         forceRevealed = finalGroup.forceRevealed
                     )
                 }
@@ -13541,6 +13617,34 @@ fun WichtelScreen(
                         onValueChange = { gReveal = it },
                         label = "📅 Auflösung (TT.MM.JJJJ)"
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "🕒 Auflösungs-Uhrzeit:",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        CompactButton(
+                            label = "🕒 ${normalizeRevealTime(gRevealTime).ifBlank { "00:00" }} Uhr"
+                        ) {
+                            val parts = normalizeRevealTime(gRevealTime).ifBlank { "18:00" }.split(":")
+                            val initHour = parts.getOrNull(0)?.toIntOrNull() ?: 18
+                            val initMinute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                            TimePickerDialog(
+                                context,
+                                { _, selectedHour, selectedMinute ->
+                                    gRevealTime = "%02d:%02d".format(selectedHour, selectedMinute)
+                                },
+                                initHour,
+                                initMinute,
+                                true
+                            ).show()
+                        }
+                    }
                     OutlinedTextField(value = gReminder, onValueChange = { gReminder = it }, label = { Text("⏰ Wecker (Tage vorher)", maxLines = 1, softWrap = false) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = gCouples, onCheckedChange = { gCouples = it })

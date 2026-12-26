@@ -188,6 +188,7 @@ object WichtelCloudSync {
         motto: String,
         budget: String,
         revealDateIso: String,
+        revealTime: String = "",
         forceRevealed: Boolean,
         slots: List<ParticipantSlotSetup>
     ): Boolean = withContext(Dispatchers.IO) {
@@ -219,6 +220,7 @@ object WichtelCloudSync {
                 put("motto", motto)
                 put("budget", budget)
                 put("revealDateIso", revealDateIso)
+                put("revealTime", revealTime)
                 put("forceRevealed", forceRevealed)
                 put("createdAt", Instant.now().toString())
                 put("roster", rosterArr)
@@ -415,6 +417,7 @@ object WichtelCloudSync {
         motto: String,
         budget: String,
         revealDateIso: String,
+        revealTime: String = "",
         forceRevealed: Boolean
     ): Boolean = withContext(Dispatchers.IO) {
         if (cloudRoundId.isBlank()) return@withContext false
@@ -429,6 +432,7 @@ object WichtelCloudSync {
             payloadObj.put("motto", motto)
             payloadObj.put("budget", budget)
             payloadObj.put("revealDateIso", revealDateIso)
+            payloadObj.put("revealTime", revealTime)
             payloadObj.put("forceRevealed", forceRevealed)
             upsertDocument(docId, cloudRoundId, "ROUND", "META", payloadObj)
             true
