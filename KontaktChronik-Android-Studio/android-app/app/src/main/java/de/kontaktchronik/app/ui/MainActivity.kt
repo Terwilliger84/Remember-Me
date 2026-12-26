@@ -3719,7 +3719,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.81",
+                "Remember Me v1.0.82",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4804,13 +4804,17 @@ fun KontaktChronikApp(
         var backupEmail by remember { mutableStateOf(appPrefs.getString("backup_email", "").orEmpty()) }
         var showRestoreInput by remember { mutableStateOf(false) }
         var restoreJsonText by remember { mutableStateOf("") }
+        var backupFeedback by remember { mutableStateOf("") }
+        var isRestoringBackup by remember { mutableStateOf(false) }
+        val optionsScrollState = rememberScrollState()
 
         fun buildBackupJsonObject(): JSONObject {
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.81")
+                put("version", "1.0.82")
                 put("themeMode", appThemeMode)
+                put("treeEnabled", treeEnabled)
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
                 put("birthdayCongratulated", BirthdayCongratulationTracker.exportToJsonObject(context))
@@ -4831,12 +4835,15 @@ fun KontaktChronikApp(
                             put("isHidden", p.isHidden || hiddenPersonIds.contains(p.id))
                             put("phone", p.phone)
                             put("email", p.email)
+                            put("appPeerId", p.appPeerId)
                             put("notes", p.notes)
                             put("photoBase64", p.photoBase64)
                             put("extraInfos", appPrefs.getString("extra_infos_${p.id}", "").orEmpty())
                             put("timerEnabled", p.timerEnabled)
                             put("timerInterval", p.timerInterval)
                             put("timerUnit", p.timerUnit)
+                            put("lastContactedIso", p.lastContactedIso ?: "")
+                            put("importedFromDeviceContactId", p.importedFromDeviceContactId ?: "")
                         }
                     )
                 }
@@ -4849,6 +4856,7 @@ fun KontaktChronikApp(
                             put("fromPersonId", r.fromPersonId)
                             put("toPersonId", r.toPersonId)
                             put("relationLabel", r.relationLabel)
+                            put("isFallbackContact", r.isFallbackContact)
                         }
                     )
                 }
@@ -4861,10 +4869,275 @@ fun KontaktChronikApp(
                             put("personId", ev.personId)
                             put("title", ev.title)
                             put("dateIso", ev.dateIso)
+                            put("leadDays", ev.leadDays)
+                            put("note", ev.note)
                         }
                     )
                 }
                 put("specialEvents", evArr)
+            }
+        }
+
+        suspend fun restoreBackupFromJson(rawJson: String): Result<String> = runCatching {
+            val clean = rawJson.removePrefix("\uFEFF").trim()
+            if (clean.isBlank()) throw IllegalArgumentException("Die Sicherungsdaten sind leer.")
+            if (!clean.startsWith("{")) throw IllegalArgumentException("Kein gültiges JSON-Backup (muss mit { beginnen).")
+            val parsed = JSONObject(clean)
+            val stateObj = parsed.optJSONObject("state") ?: parsed
+            val knownKeys = listOf("persons", "wichtelGroups", "wichtelHistory", "relations", "specialEvents", "birthdayGreetings")
+            if (knownKeys.none { stateObj.has(it) }) {
+                throw IllegalArgumentException("Keine Remember-Me-Sicherungsdaten gefunden.")
+            }
+
+            val restoredIdMap = mutableMapOf<Long, Long>()
+            val restoredHiddenIds = mutableListOf<Long>()
+            var restoredPersonsCount = 0
+            var restoredRelsCount = 0
+            var restoredEventsCount = 0
+
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                // 1. Kontakte (ohne Dubletten zu erzeugen)
+                val existingPersons = db.getAllPersonsOnce().toMutableList()
+                val pArr = stateObj.optJSONArray("persons")
+                if (pArr != null) {
+                    val prefsEditor = appPrefs.edit()
+                    for (i in 0 until pArr.length()) {
+                        val po = pArr.optJSONObject(i) ?: continue
+                        val oldId = po.optLong("id", -1L)
+                        val name = po.optString("name", "").trim().ifBlank { "Kontakt" }
+                        val birthdayIso = po.optString("birthdayIso", "").trim().ifBlank { null }
+                        val importedCid = po.optString("importedFromDeviceContactId", "").trim().ifBlank { null }
+                        val normName = name.lowercase()
+                        val existing = existingPersons.find { ep ->
+                            (!importedCid.isNullOrBlank() && ep.importedFromDeviceContactId == importedCid) ||
+                                (ep.name.trim().lowercase() == normName &&
+                                    (ep.birthdayIso.isNullOrBlank() || birthdayIso.isNullOrBlank() || ep.birthdayIso == birthdayIso))
+                        }
+                        val isHid = po.optBoolean("isHidden", existing?.isHidden ?: false)
+                        val photo = po.optString("photoBase64", "").ifBlank { existing?.photoBase64.orEmpty() }
+                        val entity = PersonEntity(
+                            id = existing?.id ?: 0L,
+                            name = name,
+                            birthdayIso = birthdayIso ?: existing?.birthdayIso,
+                            hasNoOwnPhone = po.optBoolean("hasNoOwnPhone", existing?.hasNoOwnPhone ?: false),
+                            phone = po.optString("phone", existing?.phone.orEmpty()),
+                            email = po.optString("email", existing?.email.orEmpty()),
+                            appPeerId = po.optString("appPeerId", existing?.appPeerId.orEmpty()),
+                            notes = po.optString("notes", existing?.notes.orEmpty()),
+                            timerEnabled = po.optBoolean("timerEnabled", existing?.timerEnabled ?: false),
+                            timerInterval = po.optInt("timerInterval", existing?.timerInterval ?: 14),
+                            timerUnit = po.optString("timerUnit", existing?.timerUnit ?: TimerUnit.DAYS.name),
+                            lastContactedIso = po.optString("lastContactedIso", "").trim().ifBlank { existing?.lastContactedIso },
+                            importedFromDeviceContactId = importedCid ?: existing?.importedFromDeviceContactId,
+                            isHidden = isHid,
+                            photoBase64 = photo
+                        )
+                        val newId = db.upsertPerson(entity)
+                        val savedEntity = entity.copy(id = newId)
+                        if (existing == null) {
+                            existingPersons.add(savedEntity)
+                        } else {
+                            val idx = existingPersons.indexOfFirst { it.id == existing.id }
+                            if (idx >= 0) existingPersons[idx] = savedEntity
+                        }
+                        if (oldId > 0L) restoredIdMap[oldId] = newId
+                        val extraInfos = po.optString("extraInfos", "")
+                        if (extraInfos.isNotBlank()) {
+                            prefsEditor.putString("extra_infos_$newId", extraInfos)
+                        }
+                        if (isHid) restoredHiddenIds.add(newId)
+                        restoredPersonsCount++
+                    }
+                    prefsEditor.apply()
+                }
+
+                // 2. Stammbaum-Beziehungen (ID-Remapping + nur gültige Labels)
+                val relArr = stateObj.optJSONArray("relations")
+                if (relArr != null) {
+                    val existingRels = db.getAllRelationsOnce().toMutableList()
+                    for (i in 0 until relArr.length()) {
+                        val ro = relArr.optJSONObject(i) ?: continue
+                        val rawFrom = ro.optLong("fromPersonId", -1L)
+                        val rawTo = ro.optLong("toPersonId", -1L)
+                        val mappedFrom = restoredIdMap[rawFrom] ?: rawFrom
+                        val mappedTo = restoredIdMap[rawTo] ?: rawTo
+                        val rawLabel = ro.optString("relationLabel", "").trim()
+                        val label = when {
+                            rawLabel.startsWith("Mutter", true) || rawLabel.startsWith("Vater", true) -> "Elternteil von"
+                            else -> rawLabel
+                        }
+                        if (mappedFrom <= 0L || mappedTo <= 0L || mappedFrom == mappedTo || !isAllowedRelationLabel(label)) continue
+                        val duplicate = existingRels.any {
+                            it.fromPersonId == mappedFrom && it.toPersonId == mappedTo && it.relationLabel.equals(label, ignoreCase = true)
+                        }
+                        if (!duplicate) {
+                            val newRel = RelationEntity(
+                                fromPersonId = mappedFrom,
+                                toPersonId = mappedTo,
+                                relationLabel = label,
+                                isFallbackContact = ro.optBoolean("isFallbackContact", true)
+                            )
+                            val newRelId = db.insertRelation(newRel)
+                            existingRels.add(newRel.copy(id = newRelId))
+                            restoredRelsCount++
+                        }
+                    }
+                }
+
+                // 3. Sondertermine
+                val evArr = stateObj.optJSONArray("specialEvents")
+                if (evArr != null) {
+                    val existingEvents = db.getAllSpecialEventsOnce().toMutableList()
+                    for (i in 0 until evArr.length()) {
+                        val eo = evArr.optJSONObject(i) ?: continue
+                        val rawPid = eo.optLong("personId", -1L)
+                        val mappedPid = restoredIdMap[rawPid] ?: rawPid
+                        val title = eo.optString("title", "").trim()
+                        val dateIso = eo.optString("dateIso", "").trim()
+                        if (mappedPid <= 0L || title.isBlank() || dateIso.isBlank()) continue
+                        val duplicate = existingEvents.any {
+                            it.personId == mappedPid && it.title.equals(title, ignoreCase = true) && it.dateIso == dateIso
+                        }
+                        if (!duplicate) {
+                            val newEv = SpecialEventEntity(
+                                personId = mappedPid,
+                                title = title,
+                                dateIso = dateIso,
+                                leadDays = eo.optInt("leadDays", 1),
+                                note = eo.optString("note", "")
+                            )
+                            val newEvId = db.insertSpecialEvent(newEv)
+                            existingEvents.add(newEv.copy(id = newEvId))
+                            restoredEventsCount++
+                        }
+                    }
+                }
+            }
+
+            // 4. Versteckte Kontakte, Einstellungen, Wichtelrunden & Historie
+            restoredHiddenIds.forEach { setPersonHidden(it, true) }
+
+            if (stateObj.has("treeEnabled")) {
+                val restoredTree = stateObj.optBoolean("treeEnabled", treeEnabled)
+                treeEnabled = restoredTree
+                appPrefs.edit().putBoolean("tree_enabled", restoredTree).apply()
+            }
+            if (stateObj.has("birthdayPopupEnabled")) {
+                val restoredPopup = stateObj.optBoolean("birthdayPopupEnabled", true)
+                birthdayPopupEnabled = restoredPopup
+                BirthdayNotificationHelper.setBirthdayPopupEnabled(context, restoredPopup)
+            }
+            if (stateObj.has("birthdayPopupHour") || stateObj.has("birthdayPopupMinute")) {
+                val rH = stateObj.optInt("birthdayPopupHour", birthdayPopupHour).coerceIn(0, 23)
+                val rM = stateObj.optInt("birthdayPopupMinute", birthdayPopupMinute).coerceIn(0, 59)
+                birthdayPopupHour = rH
+                birthdayPopupMinute = rM
+                BirthdayNotificationHelper.setNotificationTime(context, rH, rM)
+            }
+            val bgArr = stateObj.optJSONArray("birthdayGreetings")
+            if (bgArr != null) {
+                saveBirthdayGreetings(parseBirthdayGreetingsJson(bgArr.toString()))
+            }
+
+            var restoredWichtelCount = 0
+            val wgArr = stateObj.optJSONArray("wichtelGroups")
+            if (wgArr != null) {
+                val remappedGroups = parseWichtelGroupsJson(wgArr.toString()).map { g ->
+                    g.copy(
+                        participants = g.participants.map { p ->
+                            p.copy(personId = p.personId?.let { restoredIdMap[it] ?: it })
+                        }
+                    )
+                }
+                saveWichtelGroups(remappedGroups)
+                restoredWichtelCount = remappedGroups.size
+            }
+            val whArr = stateObj.optJSONArray("wichtelHistory")
+            if (whArr != null) {
+                val remappedHistory = parseWichtelHistoryJson(whArr.toString()).map { h ->
+                    h.copy(
+                        pairings = h.pairings.map { pr ->
+                            pr.copy(
+                                giverPersonId = pr.giverPersonId?.let { restoredIdMap[it] ?: it },
+                                receiverPersonId = pr.receiverPersonId?.let { restoredIdMap[it] ?: it }
+                            )
+                        }
+                    )
+                }
+                saveWichtelHistory(remappedHistory)
+            }
+
+            val dmpArr = stateObj.optJSONArray("dismissedMergePairs")
+            if (dmpArr != null) {
+                val remappedPairs = mutableSetOf<String>()
+                for (i in 0 until dmpArr.length()) {
+                    val rawPair = dmpArr.optString(i, "")
+                    val parts = rawPair.split(":")
+                    if (parts.size == 2) {
+                        val a = parts[0].toLongOrNull()
+                        val b = parts[1].toLongOrNull()
+                        if (a != null && b != null) {
+                            val na = restoredIdMap[a] ?: a
+                            val nb = restoredIdMap[b] ?: b
+                            if (na != nb) remappedPairs.add(makeDismissedMergePairKey(na, nb))
+                        }
+                    }
+                }
+                val combined = dismissedMergePairs + remappedPairs
+                dismissedMergePairs = combined
+                appPrefs.edit().putStringSet("dismissed_merge_pairs", combined).apply()
+            }
+            BirthdayCongratulationTracker.importFromJsonObject(
+                context = context,
+                json = stateObj.optJSONObject("birthdayCongratulated"),
+                idRemap = restoredIdMap
+            )
+            congratsRevision++
+            val restoredTheme = stateObj.optString("themeMode", "")
+            if (restoredTheme.isNotBlank()) {
+                applyThemeMode(restoredTheme)
+            } else {
+                RememberMeWidgetUpdater.updateAllAsync(context)
+            }
+
+            "✅ Backup geladen: $restoredPersonsCount Kontakte, $restoredRelsCount Beziehungen, $restoredEventsCount Termine, $restoredWichtelCount Wichtelrunden"
+        }
+
+        val backupFilePickerLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                isRestoringBackup = true
+                backupFeedback = "⏳ Lade Backup-Datei…"
+                scope.launch {
+                    val readResult = runCatching {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            context.contentResolver.openInputStream(uri)
+                                ?.bufferedReader(Charsets.UTF_8)
+                                ?.use { it.readText() }
+                                ?: throw IllegalStateException("Datei konnte nicht geöffnet werden.")
+                        }
+                    }
+                    val finalResult = readResult.fold(
+                        onSuccess = { raw -> restoreBackupFromJson(raw) },
+                        onFailure = { err -> Result.failure(err) }
+                    )
+                    isRestoringBackup = false
+                    finalResult.onSuccess { summary ->
+                        syncStatus = summary
+                        android.widget.Toast.makeText(
+                            context,
+                            summary,
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                        showRestoreInput = false
+                        restoreJsonText = ""
+                        showOptionsDialog = false
+                    }.onFailure { err ->
+                        backupFeedback = "⚠️ Fehler: ${err.message ?: "Datei konnte nicht geladen werden"}"
+                        syncStatus = backupFeedback
+                    }
+                }
             }
         }
 
@@ -4890,7 +5163,7 @@ fun KontaktChronikApp(
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(optionsScrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -5210,7 +5483,7 @@ fun KontaktChronikApp(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    CompactButton("📧 Senden") {
+                    CompactButton("📧 Senden", modifier = Modifier.weight(1f)) {
                         try {
                             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
                             val rootJson = buildBackupJsonObject()
@@ -5236,20 +5509,66 @@ fun KontaktChronikApp(
                                 putExtra(Intent.EXTRA_STREAM, uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
+                            backupFeedback = "✅ Sicherungsdatei erstellt"
                             context.startActivity(Intent.createChooser(sendIntent, "Sicherung per Mail senden"))
                         } catch (e: Exception) {
-                            syncStatus = "Fehler beim Erstellen der Sicherung"
+                            backupFeedback = "⚠️ Fehler beim Erstellen: ${e.localizedMessage ?: "unbekannt"}"
+                            syncStatus = backupFeedback
                         }
                     }
-                    CompactButton("📋 Kopieren") {
+                    CompactButton("📋 Kopieren", modifier = Modifier.weight(1f)) {
                         runCatching {
                             clipboardManager.setText(AnnotatedString(buildBackupJsonObject().toString(2)))
+                        }.onSuccess {
+                            backupFeedback = "✅ Backup in Zwischenablage kopiert"
                             syncStatus = "Backup in Zwischenablage kopiert"
+                        }.onFailure {
+                            backupFeedback = "⚠️ Zu groß für Zwischenablage – bitte „📧 Senden“ nutzen"
+                            syncStatus = backupFeedback
                         }
                     }
-                    CompactButton("📂 Laden") {
-                        showRestoreInput = !showRestoreInput
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactButton(
+                        label = if (isRestoringBackup) "⏳ Lädt…" else "📂 Datei laden",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (!isRestoringBackup) {
+                            backupFeedback = ""
+                            runCatching {
+                                backupFilePickerLauncher.launch(arrayOf("*/*"))
+                            }.onFailure { err ->
+                                backupFeedback = "⚠️ Dateiauswahl fehlgeschlagen: ${err.localizedMessage ?: "unbekannt"}"
+                                syncStatus = backupFeedback
+                            }
+                        }
                     }
+                    CompactButton("📋 JSON einfügen", modifier = Modifier.weight(1f)) {
+                        showRestoreInput = !showRestoreInput
+                        if (showRestoreInput) {
+                            backupFeedback = ""
+                            scope.launch {
+                                kotlinx.coroutines.delay(50)
+                                optionsScrollState.animateScrollTo(optionsScrollState.maxValue)
+                            }
+                        }
+                    }
+                }
+
+                if (backupFeedback.isNotBlank()) {
+                    Text(
+                        text = backupFeedback,
+                        color = when {
+                            backupFeedback.startsWith("✅") -> TreeGreen
+                            backupFeedback.startsWith("⚠️") -> WarnAmber
+                            else -> TextSecondary
+                        },
+                        fontSize = 11.5.sp,
+                        softWrap = true
+                    )
                 }
 
                 if (showRestoreInput) {
@@ -5257,98 +5576,50 @@ fun KontaktChronikApp(
                         value = restoreJsonText,
                         onValueChange = { restoreJsonText = it },
                         label = { Text("JSON-Backup hier einfügen") },
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    CompactButton("📥 Wiederherstellen") {
-                        scope.launch {
-                            runCatching {
-                                val parsed = JSONObject(restoreJsonText.trim())
-                                val stateObj = parsed.optJSONObject("state") ?: parsed
-                                if (stateObj.has("birthdayPopupEnabled")) {
-                                    val restoredPopup = stateObj.optBoolean("birthdayPopupEnabled", true)
-                                    birthdayPopupEnabled = restoredPopup
-                                    BirthdayNotificationHelper.setBirthdayPopupEnabled(context, restoredPopup)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CompactButton("📋 Einfügen", modifier = Modifier.weight(1f)) {
+                            val clipText = clipboardManager.getText()?.text.orEmpty()
+                            if (clipText.isBlank()) {
+                                backupFeedback = "⚠️ Zwischenablage ist leer"
+                            } else {
+                                restoreJsonText = clipText
+                                backupFeedback = "Text eingefügt (${clipText.length} Zeichen) – jetzt auf „Wiederherstellen“ tippen"
+                            }
+                        }
+                        CompactButton(
+                            label = if (isRestoringBackup) "⏳ Lädt…" else "📥 Wiederherstellen",
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isRestoringBackup) return@CompactButton
+                            if (restoreJsonText.isBlank()) {
+                                backupFeedback = "⚠️ Bitte zuerst JSON einfügen oder „📂 Datei laden“ wählen"
+                                return@CompactButton
+                            }
+                            isRestoringBackup = true
+                            backupFeedback = "⏳ Stelle Backup wieder her…"
+                            scope.launch {
+                                val result = restoreBackupFromJson(restoreJsonText)
+                                isRestoringBackup = false
+                                result.onSuccess { summary ->
+                                    syncStatus = summary
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        summary,
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                    showRestoreInput = false
+                                    restoreJsonText = ""
+                                    showOptionsDialog = false
+                                }.onFailure { err ->
+                                    backupFeedback = "⚠️ Fehler: ${err.message ?: "Ungültige Backup-Datei"}"
+                                    syncStatus = backupFeedback
                                 }
-                                if (stateObj.has("birthdayPopupHour") || stateObj.has("birthdayPopupMinute")) {
-                                    val rH = stateObj.optInt("birthdayPopupHour", birthdayPopupHour).coerceIn(0, 23)
-                                    val rM = stateObj.optInt("birthdayPopupMinute", birthdayPopupMinute).coerceIn(0, 59)
-                                    birthdayPopupHour = rH
-                                    birthdayPopupMinute = rM
-                                    BirthdayNotificationHelper.setNotificationTime(context, rH, rM)
-                                }
-                                val bgArr = stateObj.optJSONArray("birthdayGreetings")
-                                if (bgArr != null) {
-                                    saveBirthdayGreetings(parseBirthdayGreetingsJson(bgArr.toString()))
-                                }
-                                val wgArr = stateObj.optJSONArray("wichtelGroups")
-                                if (wgArr != null) {
-                                    saveWichtelGroups(parseWichtelGroupsJson(wgArr.toString()))
-                                }
-                                val whArr = stateObj.optJSONArray("wichtelHistory")
-                                if (whArr != null) {
-                                    saveWichtelHistory(parseWichtelHistoryJson(whArr.toString()))
-                                }
-                                val pArr = stateObj.optJSONArray("persons")
-                                val restoredIdMap = mutableMapOf<Long, Long>()
-                                if (pArr != null) {
-                                    for (i in 0 until pArr.length()) {
-                                        val po = pArr.getJSONObject(i)
-                                        val oldId = po.optLong("id", -1L)
-                                        val isHid = po.optBoolean("isHidden", false)
-                                        val newId = db.upsertPerson(
-                                            PersonEntity(
-                                                name = po.optString("name", "Kontakt"),
-                                                birthdayIso = po.optString("birthdayIso", "").ifBlank { null },
-                                                hasNoOwnPhone = po.optBoolean("hasNoOwnPhone", false),
-                                                phone = po.optString("phone", ""),
-                                                email = po.optString("email", ""),
-                                                notes = po.optString("notes", ""),
-                                                timerEnabled = po.optBoolean("timerEnabled", false),
-                                                timerInterval = po.optInt("timerInterval", 14),
-                                                timerUnit = po.optString("timerUnit", TimerUnit.DAYS.name),
-                                                isHidden = isHid,
-                                                photoBase64 = po.optString("photoBase64", "")
-                                            )
-                                        )
-                                        if (oldId > 0L) restoredIdMap[oldId] = newId
-                                        if (isHid) setPersonHidden(newId, true)
-                                    }
-                                }
-                                val dmpArr = stateObj.optJSONArray("dismissedMergePairs")
-                                if (dmpArr != null) {
-                                    val remappedPairs = mutableSetOf<String>()
-                                    for (i in 0 until dmpArr.length()) {
-                                        val rawPair = dmpArr.optString(i, "")
-                                        val parts = rawPair.split(":")
-                                        if (parts.size == 2) {
-                                            val a = parts[0].toLongOrNull()
-                                            val b = parts[1].toLongOrNull()
-                                            if (a != null && b != null) {
-                                                val na = restoredIdMap[a] ?: a
-                                                val nb = restoredIdMap[b] ?: b
-                                                if (na != nb) remappedPairs.add(makeDismissedMergePairKey(na, nb))
-                                            }
-                                        }
-                                    }
-                                    val combined = dismissedMergePairs + remappedPairs
-                                    dismissedMergePairs = combined
-                                    appPrefs.edit().putStringSet("dismissed_merge_pairs", combined).apply()
-                                }
-                                BirthdayCongratulationTracker.importFromJsonObject(
-                                    context = context,
-                                    json = stateObj.optJSONObject("birthdayCongratulated"),
-                                    idRemap = restoredIdMap
-                                )
-                                congratsRevision++
-                                val restoredTheme = stateObj.optString("themeMode", "")
-                                if (restoredTheme.isNotBlank()) {
-                                    applyThemeMode(restoredTheme)
-                                } else {
-                                    RememberMeWidgetUpdater.updateAllAsync(context)
-                                }
-                                showRestoreInput = false
-                                restoreJsonText = ""
-                                showOptionsDialog = false
                             }
                         }
                     }
