@@ -377,8 +377,8 @@ async function handlePushEvent(request, env) {
       if (targetPart && targetPart.pid !== senderPid) {
         deliveries.push({
           pid: targetPart.pid,
-          title: "🎄 Neue Nachricht von deinem Wichtel!",
-          body: "Dein geheimer Wichtel hat dir geschrieben. Tippe hier zum Lesen & Antworten!",
+          title: "🕵️ Nachricht: Wichtel, der dich gezogen hat!",
+          body: "Die Person, die dich gezogen hat, hat dir im gelben Chat geschrieben. Tippe zum Antworten!",
           tag: `wichtel-msg-${roundId}-${targetPart.pid}`
         });
       }
@@ -390,8 +390,8 @@ async function handlePushEvent(request, env) {
       if (santaPart && santaPart.pid !== senderPid) {
         deliveries.push({
           pid: santaPart.pid,
-          title: `🎁 Nachricht von ${senderFirst}!`,
-          body: `${senderFirst} hat dir beim Wichteln geschrieben. Tippe hier zum Lesen!`,
+          title: `🎁 Nachricht von ${senderFirst} (gezogener Wichtel)!`,
+          body: `${senderFirst} hat dir im blauen Chat geantwortet. Tippe zum Lesen!`,
           tag: `wichtel-msg-${roundId}-${santaPart.pid}`
         });
       }

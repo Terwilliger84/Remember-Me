@@ -291,46 +291,127 @@
       background: var(--card-soft);
       border: 1.5px solid var(--gold);
       border-bottom-left-radius: 4px;
-      cursor: pointer;
     }
     .bubble.them.them-target {
       border-color: var(--blue);
+      background: rgba(56,189,248,0.12);
+    }
+    .bubble.them.them-santa {
+      border-color: var(--gold);
+      background: rgba(251,191,36,0.12);
     }
     .bubble-meta {
       font-size: 11.5px;
       color: var(--muted);
       margin-top: 3px;
     }
-    .chat-target-bar {
-      display: flex;
-      gap: 6px;
-      align-items: center;
-    }
-    .chat-pill {
-      flex: 1;
-      border: 1.5px solid var(--border);
-      background: var(--card-soft);
-      color: var(--muted);
-      border-radius: 999px;
-      padding: 6px 10px;
-      font-size: 13px;
-      font-weight: 800;
-      cursor: pointer;
-      white-space: nowrap;
+    .chat-card {
+      padding: 0;
       overflow: hidden;
-      text-overflow: ellipsis;
-      text-align: center;
-      font-family: inherit;
+      display: flex;
+      flex-direction: column;
     }
-    .chat-pill.active-target {
-      background: rgba(56,189,248,0.18);
-      border-color: var(--blue);
+    .chat-card.chat-target {
+      border: 2px solid rgba(56, 189, 248, 0.80);
+      background: linear-gradient(180deg, rgba(14, 165, 233, 0.10) 0%, var(--card) 42%);
+      box-shadow: 0 6px 20px rgba(14, 165, 233, 0.14);
+    }
+    .chat-card.chat-santa {
+      border: 2px solid rgba(251, 191, 36, 0.85);
+      background: linear-gradient(180deg, rgba(245, 158, 11, 0.12) 0%, var(--card) 42%);
+      box-shadow: 0 6px 20px rgba(245, 158, 11, 0.15);
+    }
+    .chat-card-header {
+      padding: 11px 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .chat-card.chat-target .chat-card-header {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(14, 165, 233, 0.08));
+      border-bottom: 1.5px solid rgba(56, 189, 248, 0.42);
+    }
+    .chat-card.chat-santa .chat-card-header {
+      background: linear-gradient(135deg, rgba(251, 191, 36, 0.24), rgba(217, 119, 6, 0.09));
+      border-bottom: 1.5px solid rgba(251, 191, 36, 0.45);
+    }
+    .chat-role-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .chat-role-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .chat-role-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .chat-card.chat-target .chat-role-badge {
+      background: rgba(56, 189, 248, 0.28);
+      border: 1px solid rgba(125, 211, 252, 0.85);
       color: #e0f2fe;
     }
-    .chat-pill.active-santa {
-      background: rgba(245,158,11,0.18);
-      border-color: var(--gold);
+    .chat-card.chat-santa .chat-role-badge {
+      background: rgba(251, 191, 36, 0.28);
+      border: 1px solid rgba(253, 224, 71, 0.85);
       color: #fef3c7;
+    }
+    .chat-count-badge {
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .chat-card.chat-target .chat-count-badge {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      color: #7dd3fc;
+    }
+    .chat-card.chat-santa .chat-count-badge {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(251, 191, 36, 0.65);
+      color: #fde68a;
+    }
+    .chat-card-title {
+      font-size: 17px;
+      font-weight: 900;
+      color: #fff;
+      line-height: 1.25;
+      margin-top: 2px;
+      word-break: break-word;
+    }
+    .chat-card-sub {
+      font-size: 13px;
+      color: #e2e8f0;
+      line-height: 1.35;
+    }
+    .chat-card.chat-target .chat-card-sub b { color: #7dd3fc; }
+    .chat-card.chat-santa .chat-card-sub b { color: #fde68a; }
+    .chat-card.chat-santa .info-btn {
+      border-color: var(--gold);
+      background: rgba(251, 191, 36, 0.16);
+      color: var(--gold);
+    }
+    .chat-card-body {
+      padding: 11px 14px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
     .chat-compose-row {
       display: flex;
@@ -350,6 +431,21 @@
       outline: none;
     }
     .chat-input:focus { border-color: var(--gold); }
+    .chat-card.chat-target .chat-input { border-color: rgba(56, 189, 248, 0.45); }
+    .chat-card.chat-target .chat-input:focus { border-color: var(--blue); }
+    .chat-card.chat-target .chat-send-btn { background: linear-gradient(135deg, #38bdf8, #0284c7); }
+    .chat-card.chat-santa .chat-input { border-color: rgba(251, 191, 36, 0.45); }
+    .chat-card.chat-santa .chat-input:focus { border-color: var(--gold); }
+    .chat-card.chat-santa .chat-send-btn { background: linear-gradient(135deg, #f59e0b, #d97706); }
+    .chat-empty-hint {
+      color: var(--muted);
+      font-size: 13.5px;
+      text-align: center;
+      padding: 10px 8px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.45);
+      line-height: 1.4;
+    }
     .chat-send-btn {
       flex-shrink: 0;
       width: 44px;
@@ -399,7 +495,7 @@
       <div style="font-weight:800; font-size:18px;">Wichtel-Seite wird geöffnet…</div>
     </div>
   </div>
-  <div style="text-align:center; font-size:11px; color:#64748b; padding:6px 0 18px;">Wichtel-Portal v1.0.68</div>
+  <div style="text-align:center; font-size:11px; color:#64748b; padding:6px 0 18px;">Wichtel-Portal v1.0.80</div>
   <div id="toast-root"></div>
   <div id="info-root"></div>
 
@@ -618,8 +714,6 @@
       assignment: null,
       outMessages: [],
       inMessages: [],
-      chatDirection: "toTarget", // "toTarget" | "toSanta"
-      chatDirectionTouched: false,
       wishDraft: null,
       pushStatus: "checking", // "checking" | "prompt" | "active" | "denied" | "ios-homescreen" | "unsupported"
       pushBusy: false,
@@ -892,10 +986,6 @@
             .filter(m => m._slotKey === state.assignment.inThreadId)
             .sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
 
-          if (!state.chatDirectionTouched) {
-            state.chatDirection = "toTarget";
-          }
-
           markIncomingMessagesReadInBackground();
 
           if (state.swReg && state.pushStatus === "active") {
@@ -1060,7 +1150,12 @@
         }
       });
 
-      showToast("📨 Nachricht wurde anonym gesendet!");
+      const targetObj = state.partsByPid.get(Number(state.assignment.targetPid));
+      const targetNameForToast = targetObj ? targetObj.name : (state.assignment.targetName || "deinem gezogenen Wichtel");
+      const targetFirstForToast = String(targetNameForToast).split(" ")[0] || targetNameForToast;
+      showToast(isToTarget
+        ? `🎁 Anonym an ${targetFirstForToast} gesendet!`
+        : "🕵️ An den Wichtel gesendet, der dich gezogen hat!");
       await loadRoundData(true, true);
       scrollUnifiedChatToBottom();
 
@@ -1248,21 +1343,23 @@
 
       if (sorted.length === 0) {
         return toSanta
-          ? `<div style="color:var(--muted); font-size:14px; text-align:center; padding:10px 6px;">Noch keine Nachrichten. Du kannst deinem geheimen Wichtel hier anonym schreiben – seine Fragen und deine Antworten erscheinen ebenfalls hier.</div>`
-          : `<div style="color:var(--muted); font-size:14px; text-align:center; padding:10px 6px;">Noch keine Nachrichten. Schreibe ${esc(targetFirst)} hier anonym eine Frage!</div>`;
+          ? `<div class="chat-empty-hint">Noch keine Nachrichten. Hier schreibt dir der geheime Wichtel, <b>der dich gezogen hat</b> – du kannst ihm auch jederzeit selbst Tipps zu deinem Geschenk schicken.</div>`
+          : `<div class="chat-empty-hint">Noch keine Nachrichten. Stelle <b>${esc(targetFirst)}</b> (deinem gezogenen Wichtel) hier anonym Fragen zum Geschenk.</div>`;
       }
 
       return `
         <div id="chat-list-${toSanta ? "toSanta" : "toTarget"}" class="msg-list">
           ${sorted.map(m => {
-            // toSanta-Tab: "TARGET" = ich (Antwort), "SANTA" = mein anonymer Wichtel
-            // toTarget-Tab: "SANTA" = ich, "TARGET" = die Person, die ich beschenke
+            // toSanta: "TARGET" = ich (Antwort), "SANTA" = mein anonymer Wichtel
+            // toTarget: "SANTA" = ich, "TARGET" = die Person, die ich beschenke
             const mine = toSanta ? (m.fromRole === "TARGET") : (m.fromRole === "SANTA");
-            const metaWho = mine ? "Ich" : (toSanta ? "🕵️ Dein geheimer Wichtel" : esc(targetFirst));
+            const metaWho = toSanta
+              ? (mine ? "Ich" : "🕵️ Hat dich gezogen")
+              : (mine ? "Ich (anonym)" : `🎁 ${esc(targetFirst)}`);
             const timeStr = m.ts
               ? new Date(m.ts).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
               : "";
-            const cls = mine ? "bubble me" : (toSanta ? "bubble them" : "bubble them them-target");
+            const cls = mine ? "bubble me" : (toSanta ? "bubble them them-santa" : "bubble them them-target");
             return `
               <div class="${cls}">
                 <div>${esc(m.text).replace(/\n/g, "<br/>")}</div>
@@ -1418,36 +1515,52 @@
         </div>
       `;
 
-      // Zwei getrennte Chat-Kästen untereinander: 1) an meine gezogene Person, 2) mein geheimer Wichtel
+      // Zwei eindeutig getrennte Chat-Kästen untereinander:
+      // 1) Blau: Von dir gezogen (die Person, die du beschenkst)
+      // 2) Gold: Hat dich gezogen (die geheime Person, die dich beschenkt)
+      const targetRepliesCount = (state.outMessages || []).filter(m => m.fromRole === "TARGET").length;
       const incomingFromSanta = (state.inMessages || []).filter(m => m.fromRole === "SANTA");
-      const hasIncomingFromSanta = incomingFromSanta.length > 0;
       const unifiedChatHtml = `
-        <div class="card ${state.outMessages.length > 0 ? "highlight-alert" : ""}" style="display:flex; flex-direction:column; gap:8px;">
-          <div class="title-row">
-            <div class="title-left">
-              <div class="section-title">🎁 Chat mit ${esc(targetFirstName)}</div>
-              ${infoBtn("unified_chat", "Chat mit deiner gezogenen Person", `Hier schreibst du ${targetFirstName} anonym Fragen zum Geschenk. Deine Nachrichten stehen rechts, die Antworten links.`)}
+        <div class="card chat-card chat-target">
+          <div class="chat-card-header">
+            <div class="chat-role-row">
+              <div class="chat-role-left">
+                <span class="chat-role-badge">🎁 Von dir gezogen</span>
+                ${targetRepliesCount > 0 ? `<span class="chat-count-badge">${targetRepliesCount} ${targetRepliesCount === 1 ? "Antwort" : "Antworten"}</span>` : ""}
+              </div>
+              ${infoBtn("unified_chat", "Chat mit deinem gezogenen Wichtel", `Das ist die Person, die du beschenkst (${targetName}). Hier stellst du ${targetFirstName} anonym Fragen zum Geschenk. Deine Nachrichten stehen rechts, die Antworten links.`)}
             </div>
+            <div class="chat-card-title">Chat mit ${esc(targetFirstName)}</div>
+            <div class="chat-card-sub">Du beschenkst <b>${esc(targetFirstName)}</b> · du schreibst hier <b>anonym</b></div>
           </div>
-          ${renderUnifiedChatBubbles(targetFirstName, false)}
-          <div class="chat-compose-row">
-            <input id="chat-input-toTarget" type="text" class="chat-input" placeholder="Nachricht an ${esc(targetFirstName)}…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage('toTarget');}" />
-            <button type="button" class="chat-send-btn" onclick="sendChatMessage('toTarget')" aria-label="Senden">➤</button>
+          <div class="chat-card-body">
+            ${renderUnifiedChatBubbles(targetFirstName, false)}
+            <div class="chat-compose-row">
+              <input id="chat-input-toTarget" type="text" class="chat-input" placeholder="Anonym an ${esc(targetFirstName)} schreiben…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage('toTarget');}" />
+              <button type="button" class="chat-send-btn" onclick="sendChatMessage('toTarget')" aria-label="Senden">➤</button>
+            </div>
           </div>
         </div>
       `;
       const santaChatHtml = `
-        <div class="card ${hasIncomingFromSanta ? "highlight-alert" : ""}" style="display:flex; flex-direction:column; gap:8px; border-color:var(--gold);">
-          <div class="title-row">
-            <div class="title-left">
-              <div class="section-title">🕵️ Chat mit meinem Wichtel${hasIncomingFromSanta ? ` (${incomingFromSanta.length})` : ""}</div>
-              ${infoBtn("santa_chat", "Chat mit deinem geheimen Wichtel", "Das ist die Person, die dich gezogen hat. Hier siehst du ihre anonymen Fragen zu deinem Geschenk und kannst antworten oder selbst schreiben. Du erfährst nicht, wer es ist.")}
+        <div class="card chat-card chat-santa">
+          <div class="chat-card-header">
+            <div class="chat-role-row">
+              <div class="chat-role-left">
+                <span class="chat-role-badge">🕵️ Hat dich gezogen</span>
+                ${incomingFromSanta.length > 0 ? `<span class="chat-count-badge">${incomingFromSanta.length} ${incomingFromSanta.length === 1 ? "Nachricht" : "Nachrichten"}</span>` : ""}
+              </div>
+              ${infoBtn("santa_chat", "Chat mit dem Wichtel, der dich gezogen hat", "Das ist die geheime Person, die dich beschenkt. Hier siehst du ihre anonymen Fragen zu deinem Geschenk und kannst antworten oder selbst Tipps schicken. Du erfährst nicht, wer es ist.")}
             </div>
+            <div class="chat-card-title">Wichtel, der dich gezogen hat</div>
+            <div class="chat-card-sub">Beschenkt <b>dich</b> (Name geheim) · Fragen &amp; Tipps zu <b>deinem</b> Geschenk</div>
           </div>
-          ${renderUnifiedChatBubbles(targetFirstName, true)}
-          <div class="chat-compose-row">
-            <input id="chat-input-toSanta" type="text" class="chat-input" placeholder="Nachricht an deinen Wichtel…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage('toSanta');}" />
-            <button type="button" class="chat-send-btn" onclick="sendChatMessage('toSanta')" aria-label="Senden">➤</button>
+          <div class="chat-card-body">
+            ${renderUnifiedChatBubbles(targetFirstName, true)}
+            <div class="chat-compose-row">
+              <input id="chat-input-toSanta" type="text" class="chat-input" placeholder="An Wichtel (hat dich gezogen)…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChatMessage('toSanta');}" />
+              <button type="button" class="chat-send-btn" onclick="sendChatMessage('toSanta')" aria-label="Senden">➤</button>
+            </div>
           </div>
         </div>
       `;
