@@ -571,7 +571,8 @@ fun MetersScreen(
     onUpsertReminder: (MeterReminderEntity) -> Unit,
     onDeleteReminder: (MeterReminderEntity) -> Unit,
     onSaveConfigs: (Map<String, MeterConfig>) -> Unit,
-    onConfirmDelete: (String, () -> Unit) -> Unit
+    onConfirmDelete: (String, () -> Unit) -> Unit,
+    onImportReadings: (List<MeterReadingEntity>) -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf("ALL") } // "ALL" | "STROM" | "GAS" | "WASSER"
@@ -588,6 +589,7 @@ fun MetersScreen(
     var editingReminder by remember { mutableStateOf<MeterReminderEntity?>(null) }
 
     var showConfigDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
     var lightboxReading by remember { mutableStateOf<MeterReadingEntity?>(null) }
 
     LaunchedEffect(initialCaptureRequest) {
@@ -698,12 +700,15 @@ fun MetersScreen(
                         text = "Erfasse deine Zählerstände manuell oder per Foto mit automatischer Texterkennung. Diagramm, Verbrauch, Jahresprognose und Erinnerungen aktualisieren sich sofort."
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     CompactButton("+ Ablesen") {
                         editingReading = null
                         captureLinkedReminderId = null
                         captureDefaultMeterType = if (selectedFilter == "ALL") MeterType.STROM.id else selectedFilter
                         showReadingDialog = true
+                    }
+                    CompactButton("📥") {
+                        showImportDialog = true
                     }
                     CompactButton("🔔") {
                         editingReminder = null
@@ -1400,6 +1405,18 @@ fun MetersScreen(
                 onSaveConfigs(updated)
                 showConfigDialog = false
             }
+        )
+    }
+
+    if (showImportDialog) {
+        MeterImportDialog(
+            themeSpec = themeSpec,
+            existingReadings = readings,
+            configs = configs,
+            defaultMeterType = if (selectedFilter == "ALL") MeterType.STROM.id else selectedFilter,
+            onDismiss = { showImportDialog = false },
+            onImportReadings = { list -> onImportReadings(list) },
+            onUpdateExistingReading = { updated -> onUpsertReading(updated) }
         )
     }
 }

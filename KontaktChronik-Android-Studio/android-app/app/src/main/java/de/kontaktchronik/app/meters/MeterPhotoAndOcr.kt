@@ -154,20 +154,19 @@ object MeterPhotoStorage {
         return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
     }
 
-    fun readPhotoAsBase64(context: Context, photoPath: String): String {
-        val file = resolvePhotoFile(context, photoPath) ?: return ""
-        return runCatching {
-            val bytes = file.readBytes()
-            Base64.encodeToString(bytes, Base64.NO_WRAP)
-        }.getOrDefault("")
+    fun readPhotoBytes(context: Context, photoPath: String): ByteArray? {
+        val file = resolvePhotoFile(context, photoPath) ?: return null
+        return runCatching { file.readBytes() }.getOrNull()
     }
 
-    fun saveBase64ToPhotoFile(context: Context, base64: String): String {
-        val clean = base64.substringAfter("base64,", base64).trim()
-        if (clean.isBlank()) return ""
+    fun readPhotoAsBase64(context: Context, photoPath: String): String {
+        val bytes = readPhotoBytes(context, photoPath) ?: return ""
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+
+    fun saveJpegBytesToPhotoFile(context: Context, rawBytes: ByteArray): String {
+        if (rawBytes.isEmpty()) return ""
         return runCatching {
-            val rawBytes = Base64.decode(clean, Base64.DEFAULT)
-            if (rawBytes.isEmpty()) return ""
             val bytesToWrite = if (rawBytes.size > 140_000) {
                 val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
                 if (decoded != null) {
@@ -187,6 +186,15 @@ object MeterPhotoStorage {
             val file = File(photosDir(context), fileName)
             file.writeBytes(bytesToWrite)
             "$PHOTOS_DIR_NAME/$fileName"
+        }.getOrDefault("")
+    }
+
+    fun saveBase64ToPhotoFile(context: Context, base64: String): String {
+        val clean = base64.substringAfter("base64,", base64).trim()
+        if (clean.isBlank()) return ""
+        return runCatching {
+            val rawBytes = Base64.decode(clean, Base64.DEFAULT)
+            saveJpegBytesToPhotoFile(context, rawBytes)
         }.getOrDefault("")
     }
 

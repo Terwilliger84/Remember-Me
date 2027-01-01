@@ -107,6 +107,9 @@ interface KontaktChronikDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMeterReading(reading: MeterReadingEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMeterReadings(readings: List<MeterReadingEntity>)
+
     @Delete
     suspend fun deleteMeterReading(reading: MeterReadingEntity)
 

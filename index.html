@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.83 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.84 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -1320,10 +1320,11 @@
   <div id="modal-root"></div>
   <div id="calendar-root"></div>
   <div id="info-hint-root"></div>
-  <input type="file" id="backup-file-input" accept=".json" style="display:none;" onchange="importBackupFile(event)" />
+  <input type="file" id="backup-file-input" accept=".zip,.json" style="display:none;" onchange="importBackupFile(event)" />
   <input type="file" id="contact-photo-file-input" accept="image/*" style="display:none;" onchange="handleContactPhotoFile(event)" />
   <input type="file" id="meter-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="handleMeterPhotoFile(event)" />
   <input type="file" id="meter-gallery-input" accept="image/*" style="display:none;" onchange="handleMeterPhotoFile(event)" />
+  <input type="file" id="meter-import-file-input" accept=".csv,.tsv,.txt,.xlsx,.ods,.json,.zip" style="display:none;" onchange="handleMeterImportFile(event)" />
 
   <script>
     const APP_INFO_HINTS = {};
@@ -2684,7 +2685,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.83</div>
+          <div class="app-title">Remember Me v1.0.84</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -6543,6 +6544,10 @@
         modalRoot.innerHTML = renderMeterPhotoLightboxModalHtml();
         return;
       }
+      if (meterImportModalState !== null) {
+        modalRoot.innerHTML = renderMeterImportModalHtml();
+        return;
+      }
       if (meterReadingModalState !== null) {
         modalRoot.innerHTML = renderMeterReadingModalHtml();
         return;
@@ -6970,13 +6975,13 @@
               </div>
 
               <div style="display:flex; flex-direction:column; gap:6px; padding:6px 0;">
-                <span style="font-size:13px; font-weight:600; color:var(--text-primary);">💾 Vollständiges Backup & Restore (.json)</span>
-                <div style="font-size:11px; color:var(--text-secondary);">Sichert Kontakte, Stammbaum, Erinnerungen, Zählerstände (inkl. Fotos), Wichtelrunden & Wichtel-Historie.</div>
+                <span style="font-size:13px; font-weight:600; color:var(--text-primary);">💾 Vollständiges Backup & Restore (.zip / .json)</span>
+                <div style="font-size:11px; color:var(--text-secondary);">Erstellt ein ZIP-Archiv mit <b>backup.json</b>, separatem Ordner <b>photos/</b> (Kontakt- & Zählerfotos) und <b>zaehlerstaende.csv</b> für Excel. Ältere .json-Backups bleiben voll kompatibel.</div>
                 <input id="opt-backup-email" class="field-input" placeholder="Empfänger-Mail (optional)" value="${escapeHtml(state.backupEmail || '')}" oninput="state.backupEmail=this.value" />
                 <div class="btn-row">
-                  <button class="compact-btn primary" style="flex:1; text-align:center;" onclick="sendBackupViaEmail()">📧 Backup (.json)</button>
-                  <button class="compact-btn" onclick="copyBackupJsonToClipboard()">📋 Kopieren</button>
-                  <button class="compact-btn" onclick="document.getElementById('backup-file-input').click()">📂 Laden</button>
+                  <button class="compact-btn primary" style="flex:1; text-align:center;" onclick="sendBackupViaEmail()">📦 Backup (.zip)</button>
+                  <button class="compact-btn" onclick="copyBackupJsonToClipboard()">📋 JSON</button>
+                  <button class="compact-btn" onclick="document.getElementById('backup-file-input').click()">📂 .zip/.json</button>
                 </div>
               </div>
 
@@ -11046,8 +11051,9 @@
             <span style="font-size:15px; font-weight:800; color:var(--text-primary); white-space:nowrap;">⚡ Zählerstände</span>
             ${infoHintBtn("meters_help", "Gas, Wasser & Strom", "Erfasse Stände manuell oder per Foto mit automatischer Texterkennung. Diagramme, Verbrauch, Jahresprognose und Erinnerungen aktualisieren sich sofort.")}
           </div>
-          <div class="btn-row">
+          <div class="btn-row" style="gap:4px;">
             <button class="compact-btn primary" onclick="openMeterReadingModal(null)">+ Ablesen</button>
+            <button class="compact-btn" onclick="openMeterImportModal()" title="Import, CSV-Export & Plausibilitätsprüfung">📥</button>
             <button class="compact-btn" onclick="openMeterReminderModal(null)" title="Erinnerung anlegen">🔔</button>
             <button class="compact-btn" onclick="openMeterConfigModal()" title="Tarife & Zählernummern">⚙</button>
           </div>
@@ -12098,11 +12104,1709 @@
       }
     }
 
+    // =========================================================================
+    // ZIP-Bibliothek (pure JS, ohne externe Abhängigkeiten, Deflate via Streams)
+    // =========================================================================
+    const ZIP_CRC32_TABLE = (() => {
+      const tbl = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        tbl[i] = c >>> 0;
+      }
+      return tbl;
+    })();
+
+    function crc32Uint8(bytes) {
+      let crc = 0xFFFFFFFF;
+      for (let i = 0; i < bytes.length; i++) {
+        crc = ZIP_CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+      }
+      return (crc ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    function concatUint8Arrays(chunks) {
+      let total = 0;
+      for (const c of chunks) total += c.length;
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        out.set(c, off);
+        off += c.length;
+      }
+      return out;
+    }
+
+    function sanitizeZipEntryPathJs(raw) {
+      return String(raw || "").replace(/\\/g, "/").trim().replace(/^\.\//, "").replace(/^\/+/, "");
+    }
+
+    function isSafeZipEntryJs(name) {
+      const clean = sanitizeZipEntryPathJs(name);
+      return clean.length > 0 && !clean.includes("..") && !clean.startsWith("/");
+    }
+
+    function isZipBytesJs(bytes) {
+      return bytes && bytes.length >= 4 &&
+        bytes[0] === 0x50 && bytes[1] === 0x4B &&
+        (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07);
+    }
+
+    async function transformDeflateRawJs(bytes, mode) {
+      const StreamCtor = mode === "compress"
+        ? (typeof CompressionStream !== "undefined" ? CompressionStream : null)
+        : (typeof DecompressionStream !== "undefined" ? DecompressionStream : null);
+      if (!StreamCtor) return null;
+      const stream = new StreamCtor("deflate-raw");
+      const writer = stream.writable.getWriter();
+      const writePromise = writer.write(bytes).then(() => writer.close()).catch(() => {});
+      const reader = stream.readable.getReader();
+      const chunks = [];
+      let total = 0;
+      const maxSize = 30 * 1024 * 1024;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.length) {
+          total += value.length;
+          if (total > maxSize) throw new Error("ZIP-Eintrag überschreitet 30 MB.");
+          chunks.push(value);
+        }
+      }
+      await writePromise;
+      return concatUint8Arrays(chunks);
+    }
+
+    async function buildZipUint8Array(entries) {
+      const enc = new TextEncoder();
+      const localParts = [];
+      const centralParts = [];
+      let offset = 0;
+      const now = new Date();
+      const dosTime = ((now.getHours() & 0x1F) << 11) | ((now.getMinutes() & 0x3F) << 5) | ((now.getSeconds() >> 1) & 0x1F);
+      const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7F) << 9) | (((now.getMonth() + 1) & 0x0F) << 5) | (now.getDate() & 0x1F);
+
+      for (const entry of entries) {
+        const cleanName = sanitizeZipEntryPathJs(entry.name);
+        if (!isSafeZipEntryJs(cleanName)) continue;
+        const nameBytes = enc.encode(cleanName);
+        const rawData = entry.data instanceof Uint8Array ? entry.data : enc.encode(String(entry.data ?? ""));
+        const crc = crc32Uint8(rawData);
+
+        let method = 0;
+        let payload = rawData;
+        if (entry.compress !== false && rawData.length > 64) {
+          try {
+            const compressed = await transformDeflateRawJs(rawData, "compress");
+            if (compressed && compressed.length < rawData.length) {
+              method = 8;
+              payload = compressed;
+            }
+          } catch (e) {}
+        }
+
+        const localHeader = new Uint8Array(30 + nameBytes.length);
+        const lv = new DataView(localHeader.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(6, 0x0800, true); // UTF-8
+        lv.setUint16(8, method, true);
+        lv.setUint16(10, dosTime, true);
+        lv.setUint16(12, dosDate, true);
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, payload.length, true);
+        lv.setUint32(22, rawData.length, true);
+        lv.setUint16(26, nameBytes.length, true);
+        lv.setUint16(28, 0, true);
+        localHeader.set(nameBytes, 30);
+
+        localParts.push(localHeader, payload);
+
+        const centralHeader = new Uint8Array(46 + nameBytes.length);
+        const cv = new DataView(centralHeader.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(8, 0x0800, true); // UTF-8
+        cv.setUint16(10, method, true);
+        cv.setUint16(12, dosTime, true);
+        cv.setUint16(14, dosDate, true);
+        cv.setUint32(16, crc, true);
+        cv.setUint32(20, payload.length, true);
+        cv.setUint32(24, rawData.length, true);
+        cv.setUint16(28, nameBytes.length, true);
+        cv.setUint16(30, 0, true);
+        cv.setUint16(32, 0, true);
+        cv.setUint16(34, 0, true);
+        cv.setUint16(36, 0, true);
+        cv.setUint32(38, 0, true);
+        cv.setUint32(42, offset, true);
+        centralHeader.set(nameBytes, 46);
+        centralParts.push(centralHeader);
+
+        offset += localHeader.length + payload.length;
+      }
+
+      const centralDir = concatUint8Arrays(centralParts);
+      const eocd = new Uint8Array(22);
+      const ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(4, 0, true);
+      ev.setUint16(6, 0, true);
+      ev.setUint16(8, centralParts.length, true);
+      ev.setUint16(10, centralParts.length, true);
+      ev.setUint32(12, centralDir.length, true);
+      ev.setUint32(16, offset, true);
+      ev.setUint16(20, 0, true);
+
+      return concatUint8Arrays([...localParts, centralDir, eocd]);
+    }
+
+    async function parseZipUint8Array(bytes) {
+      if (!isZipBytesJs(bytes)) throw new Error("Keine gültige ZIP-Datei.");
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const dec = new TextDecoder("utf-8");
+
+      let eocdOffset = -1;
+      const minScan = Math.max(0, bytes.length - 65557);
+      for (let i = bytes.length - 22; i >= minScan; i--) {
+        if (dv.getUint32(i, true) === 0x06054b50) {
+          eocdOffset = i;
+          break;
+        }
+      }
+      if (eocdOffset < 0) throw new Error("ZIP-Verzeichnis (EOCD) nicht gefunden.");
+
+      const totalEntries = dv.getUint16(eocdOffset + 10, true);
+      const cdOffset = dv.getUint32(eocdOffset + 16, true);
+      const result = new Map();
+      const maxEntrySize = 25 * 1024 * 1024;
+      let ptr = cdOffset;
+
+      for (let i = 0; i < totalEntries && ptr + 46 <= bytes.length; i++) {
+        if (dv.getUint32(ptr, true) !== 0x02014b50) break;
+        const method = dv.getUint16(ptr + 10, true);
+        const compSize = dv.getUint32(ptr + 20, true);
+        const uncompSize = dv.getUint32(ptr + 24, true);
+        const nameLen = dv.getUint16(ptr + 28, true);
+        const extraLen = dv.getUint16(ptr + 30, true);
+        const commentLen = dv.getUint16(ptr + 32, true);
+        const localOffset = dv.getUint32(ptr + 42, true);
+        const rawName = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+        ptr += 46 + nameLen + extraLen + commentLen;
+
+        const cleanName = sanitizeZipEntryPathJs(rawName);
+        if (rawName.endsWith("/") || !isSafeZipEntryJs(cleanName)) continue;
+        if (compSize > maxEntrySize || uncompSize > maxEntrySize) continue;
+        if (localOffset + 30 > bytes.length || dv.getUint32(localOffset, true) !== 0x04034b50) continue;
+
+        const localNameLen = dv.getUint16(localOffset + 26, true);
+        const localExtraLen = dv.getUint16(localOffset + 28, true);
+        const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+        const dataEnd = dataStart + compSize;
+        if (dataEnd > bytes.length) continue;
+
+        const compSlice = bytes.subarray(dataStart, dataEnd);
+        if (method === 0) {
+          result.set(cleanName, new Uint8Array(compSlice));
+        } else if (method === 8) {
+          const inflated = await transformDeflateRawJs(compSlice, "decompress");
+          if (!inflated) throw new Error("ZIP-Dekomprimierung in diesem Browser nicht verfügbar.");
+          result.set(cleanName, inflated);
+        }
+      }
+      return result;
+    }
+
+    function bytesToDataUrlJs(bytes, mime = "image/jpeg") {
+      if (!bytes || !bytes.length) return "";
+      let binary = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      return `data:${mime};base64,${btoa(binary)}`;
+    }
+
+    function dataUrlOrBase64ToBytesJs(raw) {
+      if (!raw || typeof raw !== "string") return null;
+      const s = raw.trim();
+      if (!s) return null;
+      if (s.startsWith("data:image/svg+xml")) return null;
+      let mime = "image/jpeg";
+      let ext = "jpg";
+      let b64 = s;
+      const m = s.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
+      if (m) {
+        mime = m[1].toLowerCase();
+        if (mime.includes("png")) ext = "png";
+        else if (mime.includes("webp")) ext = "webp";
+        else if (mime.includes("gif")) ext = "gif";
+        else ext = "jpg";
+        b64 = m[2];
+      } else if (s.includes("base64,")) {
+        b64 = s.split("base64,").pop();
+      } else if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("data:")) {
+        return null;
+      }
+      try {
+        const bin = atob(b64.replace(/\s+/g, ""));
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out.length ? { bytes: out, mime, ext } : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // Minimaler, reiner JS-XML-Parser (funktioniert in Browser & Node 22)
+    function decodeXmlEntitiesJs(str) {
+      return String(str || "")
+        .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/&amp;/g, "&");
+    }
+
+    function parseXmlSimpleJs(xmlText) {
+      const root = { tag: "#root", localTag: "#root", attrs: {}, children: [], text: "" };
+      const stack = [root];
+      let i = 0;
+      const s = String(xmlText || "");
+      const len = s.length;
+      while (i < len) {
+        const lt = s.indexOf("<", i);
+        if (lt < 0) {
+          const tail = s.slice(i);
+          if (tail) stack[stack.length - 1].text += decodeXmlEntitiesJs(tail);
+          break;
+        }
+        if (lt > i) {
+          const chunk = s.slice(i, lt);
+          stack[stack.length - 1].text += decodeXmlEntitiesJs(chunk);
+        }
+        if (s.startsWith("<!--", lt)) {
+          const end = s.indexOf("-->", lt + 4);
+          i = end >= 0 ? end + 3 : len;
+          continue;
+        }
+        if (s.startsWith("<![CDATA[", lt)) {
+          const end = s.indexOf("]]>", lt + 9);
+          const content = end >= 0 ? s.slice(lt + 9, end) : s.slice(lt + 9);
+          stack[stack.length - 1].text += content;
+          i = end >= 0 ? end + 3 : len;
+          continue;
+        }
+        if (s.startsWith("<?", lt)) {
+          const end = s.indexOf("?>", lt + 2);
+          i = end >= 0 ? end + 2 : len;
+          continue;
+        }
+        if (s.startsWith("<!", lt)) {
+          const end = s.indexOf(">", lt + 2);
+          i = end >= 0 ? end + 1 : len;
+          continue;
+        }
+        const gt = s.indexOf(">", lt + 1);
+        if (gt < 0) break;
+        const inner = s.slice(lt + 1, gt).trim();
+        i = gt + 1;
+        if (!inner) continue;
+        if (inner.startsWith("/")) {
+          if (stack.length > 1) stack.pop();
+          continue;
+        }
+        const selfClose = inner.endsWith("/");
+        const body = selfClose ? inner.slice(0, -1).trim() : inner;
+        const nameEnd = body.search(/[\s/>]/);
+        const tagName = nameEnd >= 0 ? body.slice(0, nameEnd) : body;
+        const attrStr = nameEnd >= 0 ? body.slice(nameEnd) : "";
+        const attrs = {};
+        const attrRe = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+        let am;
+        while ((am = attrRe.exec(attrStr)) !== null) {
+          attrs[am[1]] = decodeXmlEntitiesJs(am[2] !== undefined ? am[2] : am[3]);
+        }
+        const localTag = tagName.includes(":") ? tagName.split(":").pop() : tagName;
+        const node = { tag: tagName, localTag, attrs, children: [], text: "" };
+        stack[stack.length - 1].children.push(node);
+        if (!selfClose) stack.push(node);
+      }
+      return root;
+    }
+
+    function xmlChildrenByLocal(node, localName) {
+      if (!node || !Array.isArray(node.children)) return [];
+      return node.children.filter(c => c.localTag === localName);
+    }
+
+    function xmlFirstByLocal(node, localName) {
+      if (!node || !Array.isArray(node.children)) return null;
+      return node.children.find(c => c.localTag === localName) || null;
+    }
+
+    function xmlCollectText(node) {
+      if (!node) return "";
+      let out = node.text || "";
+      for (const ch of (node.children || [])) out += xmlCollectText(ch);
+      return out;
+    }
+
+    // =========================================================================
+    // CSV-Export (Excel-kompatibel: UTF-8 BOM + Semikolon + deutsches Komma)
+    // =========================================================================
+    function escapeCsvCellDeJs(raw) {
+      const clean = String(raw ?? "").replace(/\r\n/g, " ").replace(/[\r\n]/g, " ");
+      return (clean.includes(";") || clean.includes('"'))
+        ? `"${clean.replace(/"/g, '""')}"`
+        : clean;
+    }
+
+    function buildMeterCsvJs(readings) {
+      const lines = ["\uFEFFDatum;Uhrzeit;Zählerart;Zählerstand;Einheit;Zählerwechsel;Bemerkungen"];
+      const sorted = [...(readings || [])].sort((a, b) => {
+        const dc = String(a.dateIso || "").localeCompare(String(b.dateIso || ""));
+        if (dc !== 0) return dc;
+        const mc = String(a.meterType || "").localeCompare(String(b.meterType || ""));
+        if (mc !== 0) return mc;
+        return (Number(a.createdAtEpochMs) || 0) - (Number(b.createdAtEpochMs) || 0);
+      });
+      for (const r of sorted) {
+        const mt = getMeterTypeMeta(r.meterType);
+        const cfg = getMeterConfig(mt.id);
+        const remarks = allRemarksForMeterReadingJs(r).join(" | ");
+        const cols = [
+          formatIsoToDdMmYyyy(r.dateIso),
+          r.timeHm || "",
+          mt.label,
+          formatInputNumberDeJs(r.value),
+          cfg.unit,
+          readingHasResetFlagJs(r) ? "Ja" : "Nein",
+          remarks
+        ];
+        lines.push(cols.map(escapeCsvCellDeJs).join(";"));
+      }
+      return lines.join("\r\n") + "\r\n";
+    }
+
+    function exportMeterReadingsCsvJs() {
+      const readings = state.meterReadings || [];
+      const dateStr = formatIsoToDdMmYyyy(todayIso());
+      const fileName = `Remember-Me-Zaehlerstaende-${dateStr}.csv`;
+      const csv = buildMeterCsvJs(readings);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      addLog(`📤 CSV-Export "${fileName}" (${readings.length} Stände) erstellt.`);
+    }
+
+    // =========================================================================
+    // Plausibilitätsprüfung (Zahlendreher, Kommafehler, Rückwärts, Sprung, Dup)
+    // =========================================================================
+    function meterDailyCeilingJs(mtId) {
+      if (mtId === "STROM") return 500;
+      if (mtId === "GAS") return 200;
+      return 30;
+    }
+
+    function medianJs(values) {
+      if (!values || !values.length) return null;
+      const s = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(s.length / 2);
+      return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    }
+
+    function valueToDigitTemplateJs(value) {
+      const rounded = Math.round(value * 1000) / 1000;
+      const str = Math.abs(rounded - Math.trunc(rounded)) < 1e-9
+        ? String(Math.trunc(rounded))
+        : rounded.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+      const dotIdx = str.indexOf(".");
+      const decimals = dotIdx >= 0 ? str.length - dotIdx - 1 : 0;
+      return { digits: str.replace(".", ""), decimals };
+    }
+
+    function parseFromDigitTemplateJs(digits, decimals) {
+      if (!digits) return null;
+      if (decimals <= 0) {
+        const n = Number(digits);
+        return isFinite(n) ? n : null;
+      }
+      const padded = digits.length <= decimals ? "0." + digits.padStart(decimals, "0") : (digits.slice(0, digits.length - decimals) + "." + digits.slice(digits.length - decimals));
+      const n = Number(padded);
+      return isFinite(n) ? n : null;
+    }
+
+    function findBestDigitSwapJs(currentValue, prevValue, nextValue, expectedValue, medianDaily, daysFromPrev) {
+      if (currentValue < 10 || expectedValue === null || expectedValue === undefined) return null;
+      const { digits, decimals } = valueToDigitTemplateJs(currentValue);
+      if (digits.length < 3 || digits.length > 10) return null;
+
+      const spanTol = (prevValue !== null && nextValue !== null && nextValue > prevValue)
+        ? Math.max(15, (nextValue - prevValue) * 0.35)
+        : Math.max(15, Math.max(medianDaily !== null ? medianDaily * Math.max(1, daysFromPrev) * 2.2 : 0, Math.abs(expectedValue) * 0.08));
+
+      const currentErr = Math.abs(currentValue - expectedValue);
+      const isBetter = (cand) => {
+        if (cand === null || !isFinite(cand) || cand < 0 || Math.abs(cand - currentValue) < 1e-6) return false;
+        if (prevValue !== null && cand < prevValue - 0.001) return false;
+        if (nextValue !== null && cand > nextValue + 0.001) return false;
+        const err = Math.abs(cand - expectedValue);
+        return err <= spanTol && err < currentErr * 0.65;
+      };
+
+      const adjacent = [];
+      for (let i = 0; i < digits.length - 1; i++) {
+        if (digits[i] === digits[i + 1]) continue;
+        const arr = digits.split("");
+        const tmp = arr[i]; arr[i] = arr[i + 1]; arr[i + 1] = tmp;
+        const cand = parseFromDigitTemplateJs(arr.join(""), decimals);
+        if (isBetter(cand)) adjacent.push({ cand, err: Math.abs(cand - expectedValue) });
+      }
+      if (adjacent.length) {
+        adjacent.sort((a, b) => a.err - b.err);
+        return adjacent[0].cand;
+      }
+
+      const anySwap = [];
+      for (let i = 0; i < digits.length - 1; i++) {
+        for (let j = i + 2; j < digits.length; j++) {
+          if (digits[i] === digits[j]) continue;
+          const arr = digits.split("");
+          const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+          const cand = parseFromDigitTemplateJs(arr.join(""), decimals);
+          if (isBetter(cand)) anySwap.push({ cand, err: Math.abs(cand - expectedValue) });
+        }
+      }
+      if (anySwap.length) {
+        anySwap.sort((a, b) => a.err - b.err);
+        return anySwap[0].cand;
+      }
+      return null;
+    }
+
+    function findBestDecimalShiftJs(currentValue, prevValue, nextValue, expectedValue, medianDaily, daysFromPrev) {
+      if (currentValue <= 0 || expectedValue === null || expectedValue === undefined) return null;
+      const tol = (prevValue !== null && nextValue !== null && nextValue > prevValue)
+        ? Math.max(15, (nextValue - prevValue) * 0.45)
+        : Math.max(15, Math.max(medianDaily !== null ? medianDaily * Math.max(1, daysFromPrev) * 2.5 : 0, Math.abs(expectedValue) * 0.15));
+      const currentErr = Math.abs(currentValue - expectedValue);
+      const factors = [0.1, 0.01, 0.001, 10, 100];
+      let best = null;
+      for (const f of factors) {
+        const cand = Math.round(currentValue * f * 1000) / 1000;
+        if (!isFinite(cand) || cand < 0) continue;
+        if (prevValue !== null && cand < prevValue - 0.001) continue;
+        if (nextValue !== null && cand > nextValue + 0.001) continue;
+        const err = Math.abs(cand - expectedValue);
+        if (err <= tol && err < currentErr * 0.35) {
+          if (!best || err < best.err) best = { cand, err };
+        }
+      }
+      return best ? best.cand : null;
+    }
+
+    function evaluateMeterPlausibilityJs(candidates, existingReadings = [], todayStr = todayIso()) {
+      if (!Array.isArray(candidates) || !candidates.length) return [];
+      const replacedExistingIds = new Set(candidates.filter(c => c.existingReadingId !== null && c.existingReadingId !== undefined).map(c => c.existingReadingId));
+      const byMeter = new Map();
+
+      const addNode = (node) => {
+        if (!byMeter.has(node.meterType)) byMeter.set(node.meterType, []);
+        byMeter.get(node.meterType).push(node);
+      };
+
+      (existingReadings || []).forEach(r => {
+        if (replacedExistingIds.has(r.id)) return;
+        addNode({
+          key: `db_${r.id}`,
+          candidateLocalId: null,
+          existingId: r.id,
+          meterType: getMeterTypeMeta(r.meterType).id,
+          dateIso: String(r.dateIso || ""),
+          value: Number(r.value) || 0,
+          isReset: readingHasResetFlagJs(r)
+        });
+      });
+
+      candidates.forEach(c => {
+        if (!c.selected) return;
+        const isRst = Boolean(c.isMeterReset) || (c.remarks || []).some(x => String(x).toLowerCase() === "zählerwechsel");
+        addNode({
+          key: `cand_${c.localId}`,
+          candidateLocalId: c.localId,
+          existingId: c.existingReadingId ?? null,
+          meterType: getMeterTypeMeta(c.meterType).id,
+          dateIso: String(c.dateIso || ""),
+          value: Number(c.value) || 0,
+          isReset: isRst
+        });
+      });
+
+      const issuesByLocalId = new Map();
+      const pushIssue = (localId, issue) => {
+        if (!issuesByLocalId.has(localId)) issuesByLocalId.set(localId, []);
+        issuesByLocalId.get(localId).push(issue);
+      };
+
+      byMeter.forEach((nodeList, mtId) => {
+        const sorted = [...nodeList].sort((a, b) => a.dateIso.localeCompare(b.dateIso) || a.key.localeCompare(b.key));
+        const ceiling = meterDailyCeilingJs(mtId);
+
+        const rates = [];
+        for (let i = 1; i < sorted.length; i++) {
+          const p = sorted[i - 1], cur = sorted[i];
+          if (cur.isReset) continue;
+          const days = daysBetween(p.dateIso, cur.dateIso);
+          const delta = cur.value - p.value;
+          if (days >= 1 && delta >= 0 && delta / days <= ceiling) rates.push(delta / days);
+        }
+        const medDaily = medianJs(rates);
+
+        const byDate = new Map();
+        sorted.forEach(n => {
+          if (!byDate.has(n.dateIso)) byDate.set(n.dateIso, []);
+          byDate.get(n.dateIso).push(n);
+        });
+
+        for (let i = 0; i < sorted.length; i++) {
+          const cur = sorted[i];
+          if (cur.candidateLocalId === null) continue;
+          const localId = cur.candidateLocalId;
+
+          if (cur.dateIso > todayStr) {
+            pushIssue(localId, {
+              kind: "FUTURE_DATE",
+              severity: "WARNING",
+              message: `Datum liegt in der Zukunft (${formatIsoToDdMmYyyy(cur.dateIso)}).`,
+              suggestedValue: null,
+              suggestedActionLabel: null
+            });
+          }
+
+          const sameDateOthers = (byDate.get(cur.dateIso) || []).filter(x => x.key !== cur.key);
+          if (sameDateOthers.some(x => Math.abs(x.value - cur.value) < 0.01)) {
+            pushIssue(localId, {
+              kind: "DUPLICATE",
+              severity: "INFO",
+              message: `Doppelter Eintrag für ${formatIsoToDdMmYyyy(cur.dateIso)} (${formatMeterNumberDeJs(cur.value)}).`,
+              suggestedValue: null,
+              suggestedActionLabel: null
+            });
+          } else if (sameDateOthers.length) {
+            pushIssue(localId, {
+              kind: "SAME_DATE_CONFLICT",
+              severity: "WARNING",
+              message: `Abweichender Stand am selben Tag (${formatMeterNumberDeJs(sameDateOthers[0].value)}).`,
+              suggestedValue: null,
+              suggestedActionLabel: null
+            });
+          }
+
+          if (cur.isReset) continue;
+
+          let prev = null;
+          for (let j = i - 1; j >= 0; j--) {
+            if (sorted[j].dateIso < cur.dateIso) { prev = sorted[j]; break; }
+          }
+          let next = null;
+          for (let j = i + 1; j < sorted.length; j++) {
+            if (sorted[j].dateIso > cur.dateIso && !sorted[j].isReset) { next = sorted[j]; break; }
+          }
+
+          const daysFromPrev = prev ? daysBetween(prev.dateIso, cur.dateIso) : 0;
+          const totalSpanDays = (prev && next) ? daysBetween(prev.dateIso, next.dateIso) : 0;
+          let expectedValue = null;
+          if (prev && next && next.value >= prev.value && totalSpanDays > 0 && daysFromPrev > 0) {
+            expectedValue = prev.value + (next.value - prev.value) * (daysFromPrev / totalSpanDays);
+          } else if (prev && medDaily !== null && daysFromPrev > 0) {
+            expectedValue = prev.value + medDaily * daysFromPrev;
+          } else if (next && medDaily !== null) {
+            const daysToNext = daysBetween(cur.dateIso, next.dateIso);
+            if (daysToNext > 0) expectedValue = Math.max(0, next.value - medDaily * daysToNext);
+          }
+
+          const isBackwards = prev !== null && cur.value < prev.value - 0.001;
+          const isAboveNext = next !== null && cur.value > next.value + 0.001;
+          const deltaFromPrev = prev !== null ? cur.value - prev.value : 0;
+          const dailyRate = (prev !== null && daysFromPrev >= 1) ? deltaFromPrev / daysFromPrev : 0;
+          const isSpike = prev !== null && daysFromPrev >= 5 && deltaFromPrev > 5 && (
+            (medDaily !== null && medDaily > 0.01 && dailyRate > medDaily * 3.0) || dailyRate > ceiling
+          );
+
+          if (isBackwards || isAboveNext || isSpike) {
+            const swap = findBestDigitSwapJs(cur.value, prev ? prev.value : null, next ? next.value : null, expectedValue, medDaily, daysFromPrev);
+            if (swap !== null) {
+              const fmtSwap = formatMeterNumberDeJs(swap, 2);
+              pushIssue(localId, {
+                kind: "DIGIT_SWAP",
+                severity: "WARNING",
+                message: `Möglicher Zahlendreher! Statt ${formatMeterNumberDeJs(cur.value, 2)} wäre ${fmtSwap} plausibel.`,
+                suggestedValue: swap,
+                suggestedActionLabel: `✨ ${fmtSwap} übernehmen`
+              });
+              continue;
+            }
+            const shift = findBestDecimalShiftJs(cur.value, prev ? prev.value : null, next ? next.value : null, expectedValue, medDaily, daysFromPrev);
+            if (shift !== null) {
+              const fmtShift = formatMeterNumberDeJs(shift, 2);
+              pushIssue(localId, {
+                kind: "DECIMAL_SHIFT",
+                severity: "WARNING",
+                message: `Möglicher Kommafehler! Statt ${formatMeterNumberDeJs(cur.value, 2)} wäre ${fmtShift} plausibel.`,
+                suggestedValue: shift,
+                suggestedActionLabel: `✨ ${fmtShift} übernehmen`
+              });
+              continue;
+            }
+            if (isBackwards) {
+              pushIssue(localId, {
+                kind: "BACKWARDS",
+                severity: "WARNING",
+                message: `Stand kleiner als vorher (${formatMeterNumberDeJs(prev.value, 2)} am ${formatIsoToDdMmYyyy(prev.dateIso)}). Tippfehler oder Zählerwechsel?`,
+                suggestedValue: null,
+                suggestedActionLabel: null
+              });
+            } else if (isAboveNext) {
+              pushIssue(localId, {
+                kind: "SPIKE",
+                severity: "WARNING",
+                message: `Stand höher als späterer Eintrag (${formatMeterNumberDeJs(next.value, 2)} am ${formatIsoToDdMmYyyy(next.dateIso)}).`,
+                suggestedValue: null,
+                suggestedActionLabel: null
+              });
+            } else if (isSpike) {
+              const typTxt = medDaily !== null ? ` vs. typisch ${formatMeterNumberDeJs(medDaily, 2)}/T` : "";
+              pushIssue(localId, {
+                kind: "SPIKE",
+                severity: "WARNING",
+                message: `Ungewöhnlich hoher Verbrauch (Ø ${formatMeterNumberDeJs(dailyRate, 2)}/T${typTxt}).`,
+                suggestedValue: null,
+                suggestedActionLabel: null
+              });
+            }
+          }
+        }
+      });
+
+      candidates.forEach(c => {
+        if (c.selected) return;
+        const mtId = getMeterTypeMeta(c.meterType).id;
+        const isDbDup = (existingReadings || []).some(r =>
+          r.id !== c.existingReadingId &&
+          getMeterTypeMeta(r.meterType).id === mtId &&
+          r.dateIso === c.dateIso &&
+          Math.abs((Number(r.value) || 0) - (Number(c.value) || 0)) < 0.01
+        );
+        if (isDbDup) {
+          issuesByLocalId.set(c.localId, [{
+            kind: "DUPLICATE",
+            severity: "INFO",
+            message: `Bereits gespeichert (${formatIsoToDdMmYyyy(c.dateIso)}).`,
+            suggestedValue: null,
+            suggestedActionLabel: null
+          }]);
+        }
+      });
+
+      return candidates.map(c => Object.assign({}, c, { issues: issuesByLocalId.get(c.localId) || [] }));
+    }
+
+    function evaluateExistingMeterReadingsJs(readings = state.meterReadings || []) {
+      const asCandidates = readings.map((r, idx) => ({
+        localId: idx + 1,
+        meterType: getMeterTypeMeta(r.meterType).id,
+        dateIso: String(r.dateIso || ""),
+        timeHm: String(r.timeHm || ""),
+        value: Number(r.value) || 0,
+        remarks: allRemarksForMeterReadingJs(r),
+        isMeterReset: readingHasResetFlagJs(r),
+        selected: true,
+        existingReadingId: r.id,
+        sourceInfo: "Bestand",
+        issues: []
+      }));
+      return evaluateMeterPlausibilityJs(asCandidates, readings);
+    }
+
+    // =========================================================================
+    // Multi-Format-Importer (CSV, TSV/TXT, Excel .xlsx, LibreOffice .ods, JSON, ZIP)
+    // =========================================================================
+    function decodeBytesWithFallbackJs(bytes) {
+      if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+        return new TextDecoder("utf-8").decode(bytes.subarray(3));
+      }
+      if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+        return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+      }
+      const utf8 = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      if (!utf8.includes("\uFFFD")) return utf8;
+      try {
+        return new TextDecoder("windows-1252").decode(bytes);
+      } catch (e) {
+        try { return new TextDecoder("iso-8859-1").decode(bytes); } catch (e2) { return utf8; }
+      }
+    }
+
+    function parseFlexibleDateToIsoJs(raw) {
+      const clean = String(raw || "").trim().replace(/^["']+|["']+$/g, "");
+      if (!clean) return null;
+
+      let timeHm = "";
+      const tm = clean.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+      if (tm) timeHm = `${String(tm[1]).padStart(2, "0")}:${tm[2]}`;
+
+      const datePart = clean.split("T")[0].split(" ")[0].trim();
+
+      // Excel-Seriennummer (z.B. 45292 -> 2024-01-01)
+      if (!/[.\-/]/.test(datePart)) {
+        const asNum = Number(datePart.replace(",", "."));
+        if (isFinite(asNum) && asNum >= 25000 && asNum <= 75000) {
+          const ms = Date.UTC(1899, 11, 30) + Math.floor(asNum) * 86400000;
+          const d = new Date(ms);
+          return { dateIso: d.toISOString().slice(0, 10), timeHm };
+        }
+      }
+
+      const safeDate = (y, m, d) => {
+        if (y < 1950 || y > 2100 || m < 1 || m > 12) return null;
+        if (d < 1 || d > daysInMonthJs(y, m)) return null;
+        return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      };
+      const resolveYy = (yy) => {
+        const cur = new Date().getFullYear() % 100;
+        return yy <= cur + 2 ? 2000 + yy : 1900 + yy;
+      };
+
+      if (datePart.includes(".")) {
+        const parts = datePart.split(".").map(x => x.trim()).filter(Boolean);
+        if (parts.length === 3) {
+          const p0 = parseInt(parts[0], 10), p1 = parseInt(parts[1], 10);
+          const yRaw = parts[2].replace(/\D/g, "");
+          if (!isFinite(p0) || !isFinite(p1)) return null;
+          const y = yRaw.length === 2 ? resolveYy(parseInt(yRaw, 10)) : (yRaw.length === 4 ? parseInt(yRaw, 10) : NaN);
+          const iso = isFinite(y) ? safeDate(y, p1, p0) : null;
+          return iso ? { dateIso: iso, timeHm } : null;
+        }
+        if (parts.length === 2 && parts[1].length === 4) {
+          const m = parseInt(parts[0], 10), y = parseInt(parts[1], 10);
+          const iso = safeDate(y, m, 1);
+          return iso ? { dateIso: iso, timeHm } : null;
+        }
+      }
+
+      const sep = datePart.includes("-") ? "-" : (datePart.includes("/") ? "/" : null);
+      if (sep) {
+        const parts = datePart.split(sep).map(x => x.trim());
+        if (parts.length === 3) {
+          const p0 = parseInt(parts[0], 10), p1 = parseInt(parts[1], 10), p2 = parseInt(parts[2], 10);
+          if (!isFinite(p0) || !isFinite(p1) || !isFinite(p2)) return null;
+          const iso = parts[0].length === 4
+            ? safeDate(p0, p1, p2)
+            : safeDate(parts[2].length === 2 ? resolveYy(p2) : p2, p1, p0);
+          return iso ? { dateIso: iso, timeHm } : null;
+        }
+        if (sep === "/" && parts.length === 2 && parts[1].length === 4) {
+          const m = parseInt(parts[0], 10), y = parseInt(parts[1], 10);
+          const iso = safeDate(y, m, 1);
+          return iso ? { dateIso: iso, timeHm } : null;
+        }
+      }
+      return null;
+    }
+
+    function detectMeterTypeFromTextJs(raw) {
+      const s = String(raw || "").trim().toLowerCase();
+      if (!s) return null;
+      if (/(strom|elektro|power|electric|\bht\b|\bnt\b|bezug|einspeis|kw\b)/.test(s) && !s.includes("gas")) return "STROM";
+      if (/(gas|erdgas|heizung|brennwert|therme)/.test(s)) return "GAS";
+      if (/(wasser|water|kaltwasser|warmwasser|frischwasser|abwasser|trinkwasser)/.test(s)) return "WASSER";
+      return null;
+    }
+
+    function parseDelimitedLineJs(line, delim) {
+      const cells = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQuotes = !inQuotes;
+        } else if (ch === delim && !inQuotes) {
+          cells.push(cur.trim());
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    }
+
+    function detectCsvDelimiterJs(lines) {
+      const candidates = [";", "\t", ",", "|"];
+      const sample = lines.slice(0, 10);
+      let bestDelim = ";";
+      let bestScore = -1;
+      for (const d of candidates) {
+        const counts = sample.map(l => parseDelimitedLineJs(l, d).length);
+        const maxC = Math.max(...counts, 1);
+        if (maxC <= 1) continue;
+        const consistent = counts.filter(c => c === maxC).length;
+        const score = consistent * 10 + maxC + (d === ";" ? 0.5 : (d === "\t" ? 0.4 : 0));
+        if (score > bestScore) { bestScore = score; bestDelim = d; }
+      }
+      return bestDelim;
+    }
+
+    function parseResetFlagJs(raw) {
+      const s = String(raw || "").trim().toLowerCase();
+      return s === "ja" || s === "yes" || s === "true" || s === "1" || s === "x" || s.includes("wechsel");
+    }
+
+    function splitRemarksCellJs(raw) {
+      return String(raw || "")
+        .split(/\s*\|\s*|\s*;\s*/)
+        .map(x => x.trim())
+        .filter(Boolean);
+    }
+
+    function parseTableRowsJs(rows, defaultMeterType = "STROM", sourceName = "Tabelle", startLocalId = 1) {
+      const nonEmpty = (rows || [])
+        .map((r, idx) => ({ idx, cells: (r || []).map(c => String(c ?? "").trim()) }))
+        .filter(item => item.cells.some(c => c.length > 0));
+      if (!nonEmpty.length) return { rows: [], skippedLines: [], detectedFormat: sourceName };
+
+      const headerScore = (cells) => {
+        const joined = cells.map(c => c.toLowerCase()).join(" ");
+        let sc = 0;
+        if (/(datum|date|tag|monat|zeitraum|ablesedatum)/.test(joined)) sc += 3;
+        if (/(stand|wert|zählerstand|zaehlerstand|reading|value|verbrauch)/.test(joined)) sc += 2;
+        if (/(zählerart|zaehlerart|typ|art|kategorie|meter|medium|sparte)/.test(joined)) sc += 2;
+        if (detectMeterTypeFromTextJs(joined)) sc += 2;
+        if (/(bemerkung|notiz|kommentar|note|remark|hinweis)/.test(joined)) sc += 1;
+        return sc;
+      };
+
+      let headerPos = -1;
+      for (let i = 0; i < Math.min(5, nonEmpty.length); i++) {
+        if (headerScore(nonEmpty[i].cells) >= 3 && !parseFlexibleDateToIsoJs(nonEmpty[i].cells[0])) {
+          headerPos = i;
+          break;
+        }
+      }
+
+      const candidates = [];
+      const skippedLines = [];
+      let nextId = startLocalId;
+      let formatLabel = sourceName;
+      const defaultMt = detectMeterTypeFromTextJs(sourceName) || getMeterTypeMeta(defaultMeterType).id;
+
+      if (headerPos >= 0) {
+        const hdr = nonEmpty[headerPos].cells.map(c => c.toLowerCase());
+        const findCol = (re) => hdr.findIndex(h => re.test(h));
+        const dateCol = findCol(/(datum|date|ablesedatum|tag|zeitraum)/);
+        const timeCol = findCol(/(uhrzeit|zeit\b|time)/);
+        const typeCol = hdr.findIndex(h => /(zählerart|zaehlerart|typ|art|medium|sparte|kategorie|meter|^zähler$|^zaehler$)/.test(h) && !detectMeterTypeFromTextJs(h));
+        const valCol = findCol(/(zählerstand|zaehlerstand|ablesestand|stand\b|wert\b|reading|value)/);
+        const remarkCol = findCol(/(bemerkung|notiz|kommentar|note|remark|hinweis|info)/);
+        const resetCol = findCol(/(wechsel|reset|neu)/);
+
+        // Prüfen auf Breitformat (mehrere Zählerspalten z.B. Datum | Strom | Gas | Wasser)
+        const wideMeterCols = [];
+        hdr.forEach((h, ci) => {
+          if (ci === dateCol || ci === timeCol || ci === remarkCol || ci === resetCol) return;
+          if (/^zählerart$|^zaehlerart$|^zählernummer$|^zaehlernummer$|^zähler$|^zaehler$/.test(h)) return;
+          const mt = detectMeterTypeFromTextJs(h);
+          if (mt) wideMeterCols.push({ ci, mt, label: nonEmpty[headerPos].cells[ci] });
+        });
+
+        const dataRows = nonEmpty.slice(headerPos + 1);
+        const isWide = wideMeterCols.length >= 2 || (wideMeterCols.length === 1 && typeCol < 0 && (valCol < 0 || valCol === wideMeterCols[0].ci));
+
+        if (isWide) {
+          formatLabel = `${sourceName} (Breitformat: ${wideMeterCols.map(w => getMeterTypeMeta(w.mt).label).join("/")})`;
+          const effDateCol = dateCol >= 0 ? dateCol : 0;
+          for (const item of dataRows) {
+            const parsedDate = parseFlexibleDateToIsoJs(item.cells[effDateCol]);
+            if (!parsedDate) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiges Datum ("${item.cells[effDateCol] || ""}")`); continue; }
+            const remList = remarkCol >= 0 ? splitRemarksCellJs(item.cells[remarkCol]) : [];
+            const isRst = resetCol >= 0 ? parseResetFlagJs(item.cells[resetCol]) : remList.some(x => x.toLowerCase() === "zählerwechsel");
+            const timeHm = (timeCol >= 0 && item.cells[timeCol] ? item.cells[timeCol].slice(0, 5) : parsedDate.timeHm) || "";
+            let foundAny = false;
+            for (const wm of wideMeterCols) {
+              const rawVal = item.cells[wm.ci];
+              if (!rawVal) continue;
+              const num = parseGermanDecimalJs(rawVal);
+              if (num === null || num < 0) { skippedLines.push(`Zeile ${item.idx + 1} (${wm.label}): Ungültiger Wert ("${rawVal}")`); continue; }
+              foundAny = true;
+              candidates.push({
+                localId: nextId++,
+                meterType: wm.mt,
+                dateIso: parsedDate.dateIso,
+                timeHm,
+                value: num,
+                remarks: [...remList],
+                isMeterReset: isRst,
+                selected: true,
+                existingReadingId: null,
+                sourceInfo: `${sourceName} Z.${item.idx + 1}`,
+                issues: []
+              });
+            }
+            if (!foundAny) skippedLines.push(`Zeile ${item.idx + 1}: Kein Zählerstand gefunden`);
+          }
+        } else if (typeCol >= 0 && valCol >= 0) {
+          formatLabel = `${sourceName} (Langformat)`;
+          const effDateCol = dateCol >= 0 ? dateCol : 0;
+          for (const item of dataRows) {
+            const parsedDate = parseFlexibleDateToIsoJs(item.cells[effDateCol]);
+            if (!parsedDate) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiges Datum ("${item.cells[effDateCol] || ""}")`); continue; }
+            const mt = detectMeterTypeFromTextJs(item.cells[typeCol]) || defaultMt;
+            const num = parseGermanDecimalJs(item.cells[valCol]);
+            if (num === null || num < 0) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiger Stand ("${item.cells[valCol] || ""}")`); continue; }
+            const remList = remarkCol >= 0 ? splitRemarksCellJs(item.cells[remarkCol]) : [];
+            const isRst = resetCol >= 0 ? parseResetFlagJs(item.cells[resetCol]) : remList.some(x => x.toLowerCase() === "zählerwechsel");
+            const timeHm = (timeCol >= 0 && item.cells[timeCol] ? item.cells[timeCol].slice(0, 5) : parsedDate.timeHm) || "";
+            candidates.push({
+              localId: nextId++,
+              meterType: mt,
+              dateIso: parsedDate.dateIso,
+              timeHm,
+              value: num,
+              remarks: remList,
+              isMeterReset: isRst,
+              selected: true,
+              existingReadingId: null,
+              sourceInfo: `${sourceName} Z.${item.idx + 1}`,
+              issues: []
+            });
+          }
+        } else {
+          formatLabel = `${sourceName} (${getMeterTypeMeta(defaultMt).label})`;
+          const effDateCol = dateCol >= 0 ? dateCol : 0;
+          const effValCol = valCol >= 0 ? valCol : (effDateCol === 0 ? 1 : 0);
+          for (const item of dataRows) {
+            const parsedDate = parseFlexibleDateToIsoJs(item.cells[effDateCol]);
+            if (!parsedDate) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiges Datum ("${item.cells[effDateCol] || ""}")`); continue; }
+            const num = parseGermanDecimalJs(item.cells[effValCol]);
+            if (num === null || num < 0) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiger Stand ("${item.cells[effValCol] || ""}")`); continue; }
+            const remList = remarkCol >= 0 ? splitRemarksCellJs(item.cells[remarkCol]) : [];
+            const isRst = resetCol >= 0 ? parseResetFlagJs(item.cells[resetCol]) : remList.some(x => x.toLowerCase() === "zählerwechsel");
+            const timeHm = (timeCol >= 0 && item.cells[timeCol] ? item.cells[timeCol].slice(0, 5) : parsedDate.timeHm) || "";
+            candidates.push({
+              localId: nextId++,
+              meterType: defaultMt,
+              dateIso: parsedDate.dateIso,
+              timeHm,
+              value: num,
+              remarks: remList,
+              isMeterReset: isRst,
+              selected: true,
+              existingReadingId: null,
+              sourceInfo: `${sourceName} Z.${item.idx + 1}`,
+              issues: []
+            });
+          }
+        }
+      } else {
+        formatLabel = `${sourceName} (ohne Kopfzeile)`;
+        for (const item of nonEmpty) {
+          const c = item.cells;
+          let parsedDate = null, dateIdx = -1;
+          for (let ci = 0; ci < c.length; ci++) {
+            const pd = parseFlexibleDateToIsoJs(c[ci]);
+            if (pd) { parsedDate = pd; dateIdx = ci; break; }
+          }
+          if (!parsedDate) { skippedLines.push(`Zeile ${item.idx + 1}: Kein Datum erkannt`); continue; }
+          let mt = defaultMt, val = null, rem = [];
+          for (let ci = 0; ci < c.length; ci++) {
+            if (ci === dateIdx || !c[ci]) continue;
+            const detMt = detectMeterTypeFromTextJs(c[ci]);
+            if (detMt && val === null && parseGermanDecimalJs(c[ci]) === null) { mt = detMt; continue; }
+            const num = parseGermanDecimalJs(c[ci]);
+            if (val === null && num !== null && num >= 0 && !/^\d{1,2}:\d{2}$/.test(c[ci])) { val = num; continue; }
+            if (!/^\d{1,2}:\d{2}$/.test(c[ci])) rem.push(...splitRemarksCellJs(c[ci]));
+          }
+          if (val === null) { skippedLines.push(`Zeile ${item.idx + 1}: Kein Zählerstand erkannt`); continue; }
+          candidates.push({
+            localId: nextId++,
+            meterType: mt,
+            dateIso: parsedDate.dateIso,
+            timeHm: parsedDate.timeHm || "",
+            value: val,
+            remarks: rem,
+            isMeterReset: rem.some(x => x.toLowerCase() === "zählerwechsel"),
+            selected: true,
+            existingReadingId: null,
+            sourceInfo: `${sourceName} Z.${item.idx + 1}`,
+            issues: []
+          });
+        }
+      }
+
+      return { rows: candidates, skippedLines, detectedFormat: formatLabel };
+    }
+
+    function parseCsvOrTextJs(text, defaultMeterType = "STROM", sourceName = "CSV/Text", startLocalId = 1) {
+      const clean = String(text || "").replace(/^\uFEFF/, "");
+      const rawLines = clean.split(/\r\n|\r|\n/).filter(l => l.trim().length > 0);
+      if (!rawLines.length) return { rows: [], skippedLines: [], detectedFormat: sourceName };
+      const delim = detectCsvDelimiterJs(rawLines);
+      const delimName = delim === ";" ? "CSV (;)" : (delim === "\t" ? "TSV/Excel-Tab" : (delim === "," ? "CSV (,)" : "Text (|)"));
+      const grid = rawLines.map(l => parseDelimitedLineJs(l, delim));
+      return parseTableRowsJs(grid, defaultMeterType, `${sourceName} · ${delimName}`, startLocalId);
+    }
+
+    function parseJsonMeterImportJs(text, defaultMeterType = "STROM", sourceName = "JSON") {
+      const parsed = JSON.parse(String(text || "").replace(/^\uFEFF/, ""));
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : (Array.isArray(parsed.meterReadings) ? parsed.meterReadings : (parsed.state && Array.isArray(parsed.state.meterReadings) ? parsed.state.meterReadings : []));
+      const candidates = [];
+      const skippedLines = [];
+      let nextId = 1;
+      arr.forEach((item, idx) => {
+        if (!item || typeof item !== "object") { skippedLines.push(`Eintrag ${idx + 1}: Ungültiges Objekt`); return; }
+        const pd = parseFlexibleDateToIsoJs(item.dateIso || item.date || item.datum || "");
+        const rawVal = item.value ?? item.stand ?? item.reading ?? item.zaehlerstand;
+        const val = typeof rawVal === "number" ? rawVal : parseGermanDecimalJs(rawVal);
+        if (!pd || val === null || !isFinite(val) || val < 0) {
+          skippedLines.push(`Eintrag ${idx + 1}: Datum oder Stand fehlt`);
+          return;
+        }
+        const mt = detectMeterTypeFromTextJs(item.meterType || item.type || item.typ || "") || getMeterTypeMeta(item.meterType || defaultMeterType).id;
+        const rems = Array.isArray(item.remarks) ? item.remarks.map(x => String(x).trim()).filter(Boolean) : (item.note || item.remark || item.bemerkung ? splitRemarksCellJs(item.note || item.remark || item.bemerkung) : []);
+        candidates.push({
+          localId: nextId++,
+          meterType: mt,
+          dateIso: pd.dateIso,
+          timeHm: String(item.timeHm || item.time || pd.timeHm || ""),
+          value: val,
+          remarks: rems,
+          isMeterReset: Boolean(item.isMeterReset) || rems.some(x => x.toLowerCase() === "zählerwechsel"),
+          selected: true,
+          existingReadingId: null,
+          sourceInfo: `${sourceName} #${idx + 1}`,
+          issues: []
+        });
+      });
+      return { rows: candidates, skippedLines, detectedFormat: "JSON" };
+    }
+
+    function excelColLettersToIndexJs(ref) {
+      const m = String(ref || "").match(/^([A-Za-z]+)/);
+      if (!m) return -1;
+      let idx = 0;
+      const letters = m[1].toUpperCase();
+      for (let i = 0; i < letters.length; i++) idx = idx * 26 + (letters.charCodeAt(i) - 64);
+      return idx - 1;
+    }
+
+    async function parseXlsxBytesJs(bytes, defaultMeterType = "STROM", sourceName = "Excel .xlsx") {
+      const files = await parseZipUint8Array(bytes);
+      const dec = new TextDecoder("utf-8");
+      const getText = (p) => {
+        for (const [k, v] of files.entries()) {
+          if (k.toLowerCase() === p.toLowerCase()) return dec.decode(v);
+        }
+        return null;
+      };
+
+      // Shared Strings
+      const sharedStrings = [];
+      const sstXml = getText("xl/sharedStrings.xml");
+      if (sstXml) {
+        const doc = parseXmlSimpleJs(sstXml);
+        const sstNode = xmlFirstByLocal(doc, "sst");
+        if (sstNode) {
+          for (const si of xmlChildrenByLocal(sstNode, "si")) {
+            sharedStrings.push(xmlCollectText(si));
+          }
+        }
+      }
+
+      // Styles -> Datumsformate erkennen
+      const dateStyleIndices = new Set();
+      const stylesXml = getText("xl/styles.xml");
+      if (stylesXml) {
+        const customDateFmtIds = new Set();
+        const doc = parseXmlSimpleJs(stylesXml);
+        const ss = xmlFirstByLocal(doc, "styleSheet");
+        const numFmts = ss ? xmlFirstByLocal(ss, "numFmts") : null;
+        if (numFmts) {
+          for (const nf of xmlChildrenByLocal(numFmts, "numFmt")) {
+            const code = String(nf.attrs.formatCode || "").toLowerCase().replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "");
+            if (/[ymd]/.test(code) && !/^[0#.,%\s]+$/.test(code)) {
+              customDateFmtIds.add(Number(nf.attrs.numFmtId));
+            }
+          }
+        }
+        const cellXfs = ss ? xmlFirstByLocal(ss, "cellXfs") : null;
+        if (cellXfs) {
+          xmlChildrenByLocal(cellXfs, "xf").forEach((xf, idx) => {
+            const id = Number(xf.attrs.numFmtId || 0);
+            if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || customDateFmtIds.has(id)) {
+              dateStyleIndices.add(idx);
+            }
+          });
+        }
+      }
+
+      // Workbook -> Sheet-Namen & Pfade
+      const sheets = [];
+      const relsMap = new Map();
+      const relsXml = getText("xl/_rels/workbook.xml.rels");
+      if (relsXml) {
+        const rdoc = parseXmlSimpleJs(relsXml);
+        const relsNode = xmlFirstByLocal(rdoc, "Relationships");
+        if (relsNode) {
+          for (const rel of xmlChildrenByLocal(relsNode, "Relationship")) {
+            const id = rel.attrs.Id || "";
+            let tgt = String(rel.attrs.Target || "").replace(/^\/+/, "");
+            if (!tgt.startsWith("xl/")) tgt = "xl/" + tgt;
+            if (id && tgt) relsMap.set(id, tgt);
+          }
+        }
+      }
+      const wbXml = getText("xl/workbook.xml");
+      if (wbXml) {
+        const wdoc = parseXmlSimpleJs(wbXml);
+        const wb = xmlFirstByLocal(wdoc, "workbook");
+        const sheetsNode = wb ? xmlFirstByLocal(wb, "sheets") : null;
+        if (sheetsNode) {
+          for (const sh of xmlChildrenByLocal(sheetsNode, "sheet")) {
+            const rId = sh.attrs["r:id"] || sh.attrs.id || "";
+            const target = relsMap.get(rId);
+            if (target) sheets.push({ name: sh.attrs.name || "Blatt", path: target });
+          }
+        }
+      }
+      if (!sheets.length) {
+        for (const k of files.keys()) {
+          if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(k)) sheets.push({ name: k.split("/").pop().replace(/\.xml$/i, ""), path: k });
+        }
+      }
+
+      const allRows = [];
+      const allSkipped = [];
+      const formats = [];
+      let nextId = 1;
+
+      for (const sh of sheets) {
+        const sXml = getText(sh.path);
+        if (!sXml) continue;
+        const doc = parseXmlSimpleJs(sXml);
+        const ws = xmlFirstByLocal(doc, "worksheet");
+        const sheetData = ws ? xmlFirstByLocal(ws, "sheetData") : null;
+        if (!sheetData) continue;
+
+        const grid = [];
+        for (const rowNode of xmlChildrenByLocal(sheetData, "row")) {
+          const rowArr = [];
+          for (const cNode of xmlChildrenByLocal(rowNode, "c")) {
+            const ref = cNode.attrs.r || "";
+            const colIdx = ref ? excelColLettersToIndexJs(ref) : rowArr.length;
+            const cType = cNode.attrs.t || "";
+            const styleIdx = cNode.attrs.s !== undefined ? Number(cNode.attrs.s) : -1;
+            const vNode = xmlFirstByLocal(cNode, "v");
+            const isNode = xmlFirstByLocal(cNode, "is");
+            let val = "";
+            if (cType === "s" && vNode) {
+              val = sharedStrings[Number(vNode.text)] || "";
+            } else if (cType === "inlineStr" && isNode) {
+              val = xmlCollectText(isNode);
+            } else if (cType === "str" && vNode) {
+              val = vNode.text || "";
+            } else if (vNode) {
+              const rawV = (vNode.text || "").trim();
+              if (dateStyleIndices.has(styleIdx) && isFinite(Number(rawV))) {
+                const pd = parseFlexibleDateToIsoJs(rawV);
+                val = pd ? formatIsoToDdMmYyyy(pd.dateIso) : rawV;
+              } else {
+                val = rawV;
+              }
+            }
+            if (colIdx >= 0 && colIdx < 200) rowArr[colIdx] = val;
+          }
+          grid.push(Array.from({ length: rowArr.length }, (_, k) => rowArr[k] ?? ""));
+        }
+        const sheetMt = detectMeterTypeFromTextJs(sh.name) || defaultMeterType;
+        const parsed = parseTableRowsJs(grid, sheetMt, sh.name, nextId);
+        if (parsed.rows.length) {
+          allRows.push(...parsed.rows);
+          nextId += parsed.rows.length + 1;
+          formats.push(parsed.detectedFormat);
+        }
+        allSkipped.push(...parsed.skippedLines.map(x => `[${sh.name}] ${x}`));
+      }
+
+      return {
+        rows: allRows,
+        skippedLines: allSkipped,
+        detectedFormat: formats.length ? `Excel .xlsx (${formats.join(", ")})` : "Excel .xlsx"
+      };
+    }
+
+    async function parseOdsBytesJs(bytes, defaultMeterType = "STROM", sourceName = "LibreOffice .ods") {
+      const files = await parseZipUint8Array(bytes);
+      let contentBytes = null;
+      for (const [k, v] of files.entries()) {
+        if (k.toLowerCase() === "content.xml") { contentBytes = v; break; }
+      }
+      if (!contentBytes) throw new Error("Im ODS-Archiv wurde keine content.xml gefunden.");
+      const doc = parseXmlSimpleJs(new TextDecoder("utf-8").decode(contentBytes));
+      const root = xmlFirstByLocal(doc, "document-content");
+      const body = root ? xmlFirstByLocal(root, "body") : null;
+      const spread = body ? xmlFirstByLocal(body, "spreadsheet") : null;
+      if (!spread) throw new Error("Keine Tabelle in ODS-Datei gefunden.");
+
+      const allRows = [];
+      const allSkipped = [];
+      const formats = [];
+      let nextId = 1;
+
+      for (const tbl of xmlChildrenByLocal(spread, "table")) {
+        const tName = tbl.attrs["table:name"] || "Tabelle";
+        const grid = [];
+        for (const tr of xmlChildrenByLocal(tbl, "table-row")) {
+          const rowRepeat = Math.min(200, Math.max(1, Number(tr.attrs["table:number-rows-repeated"] || 1)));
+          const cells = [];
+          for (const tc of xmlChildrenByLocal(tr, "table-cell")) {
+            const colRepeat = Math.min(50, Math.max(1, Number(tc.attrs["table:number-columns-repeated"] || 1)));
+            let val = "";
+            if (tc.attrs["office:date-value"]) {
+              const pd = parseFlexibleDateToIsoJs(tc.attrs["office:date-value"]);
+              val = pd ? formatIsoToDdMmYyyy(pd.dateIso) : tc.attrs["office:date-value"];
+            } else if (tc.attrs["office:value-type"] === "float" && tc.attrs["office:value"] !== undefined) {
+              val = tc.attrs["office:value"];
+            } else {
+              const ps = xmlChildrenByLocal(tc, "p").map(p => xmlCollectText(p)).filter(Boolean);
+              val = ps.join(" ");
+            }
+            if (!val && colRepeat > 10 && cells.length === 0) break;
+            for (let r = 0; r < colRepeat; r++) cells.push(val);
+          }
+          if (!cells.some(c => String(c || "").trim().length > 0)) continue;
+          for (let rr = 0; rr < rowRepeat; rr++) grid.push([...cells]);
+        }
+        const sheetMt = detectMeterTypeFromTextJs(tName) || defaultMeterType;
+        const parsed = parseTableRowsJs(grid, sheetMt, tName, nextId);
+        if (parsed.rows.length) {
+          allRows.push(...parsed.rows);
+          nextId += parsed.rows.length + 1;
+          formats.push(parsed.detectedFormat);
+        }
+        allSkipped.push(...parsed.skippedLines.map(x => `[${tName}] ${x}`));
+      }
+
+      return {
+        rows: allRows,
+        skippedLines: allSkipped,
+        detectedFormat: formats.length ? `LibreOffice .ods (${formats.join(", ")})` : "LibreOffice .ods"
+      };
+    }
+
+    async function parseMeterImportFileBytesJs(fileName, bytes, defaultMeterType = "STROM") {
+      const lower = String(fileName || "").toLowerCase();
+      if (lower.endsWith(".xlsx")) return parseXlsxBytesJs(bytes, defaultMeterType, fileName);
+      if (lower.endsWith(".ods")) return parseOdsBytesJs(bytes, defaultMeterType, fileName);
+      if (lower.endsWith(".json")) return parseJsonMeterImportJs(decodeBytesWithFallbackJs(bytes), defaultMeterType, fileName);
+      if (lower.endsWith(".zip") || isZipBytesJs(bytes)) {
+        const files = await parseZipUint8Array(bytes);
+        const dec = new TextDecoder("utf-8");
+        for (const [k, v] of files.entries()) {
+          if (k.toLowerCase() === "backup.json") return parseJsonMeterImportJs(dec.decode(v), defaultMeterType, `${fileName} → backup.json`);
+        }
+        for (const [k, v] of files.entries()) {
+          const kl = k.toLowerCase();
+          if (kl.endsWith(".json")) return parseJsonMeterImportJs(dec.decode(v), defaultMeterType, `${fileName} → ${k}`);
+          if (kl.endsWith(".csv") || kl.endsWith(".tsv") || kl.endsWith(".txt")) return parseCsvOrTextJs(decodeBytesWithFallbackJs(v), defaultMeterType, `${fileName} → ${k}`);
+          if (kl.endsWith(".xlsx")) return parseXlsxBytesJs(v, defaultMeterType, `${fileName} → ${k}`);
+          if (kl.endsWith(".ods")) return parseOdsBytesJs(v, defaultMeterType, `${fileName} → ${k}`);
+        }
+        throw new Error("Keine unterstützte Datendatei im ZIP-Archiv gefunden.");
+      }
+      return parseCsvOrTextJs(decodeBytesWithFallbackJs(bytes), defaultMeterType, fileName);
+    }
+
+    // =========================================================================
+    // Interaktives Import-, Export- & Plausibilitäts-Modal
+    // =========================================================================
+    let meterImportModalState = null;
+
+    function openMeterImportModal(initialMode = "IMPORT") {
+      const defaultMt = meterFilter !== "ALL" ? meterFilter : "STROM";
+      meterImportModalState = {
+        mode: initialMode, // IMPORT | AUDIT
+        defaultMeterType: defaultMt,
+        pasteText: "",
+        detectedFormat: "",
+        skippedLines: [],
+        rows: [],
+        filter: "ALL", // ALL | ISSUES | OK
+        editingLocalId: null,
+        editValueText: "",
+        editDateText: "",
+        editRemarksText: "",
+        errorMsg: "",
+        busy: false
+      };
+      if (initialMode === "AUDIT") {
+        meterImportModalState.rows = evaluateExistingMeterReadingsJs(state.meterReadings || []);
+        meterImportModalState.detectedFormat = "Gespeicherter Bestand";
+      }
+      renderModals();
+    }
+
+    function switchMeterImportTab(mode) {
+      if (!meterImportModalState) return;
+      meterImportModalState.mode = mode;
+      meterImportModalState.filter = "ALL";
+      meterImportModalState.editingLocalId = null;
+      meterImportModalState.errorMsg = "";
+      if (mode === "AUDIT") {
+        meterImportModalState.rows = evaluateExistingMeterReadingsJs(state.meterReadings || []);
+        meterImportModalState.detectedFormat = "Gespeicherter Bestand";
+        meterImportModalState.skippedLines = [];
+      }
+      renderModals();
+    }
+
+    function closeMeterImportModal() {
+      meterImportModalState = null;
+      renderModals();
+    }
+
+    function applyMeterImportParseResult(res) {
+      if (!meterImportModalState) return;
+      const existing = state.meterReadings || [];
+      const rawRows = (res.rows || []).map(r => {
+        const isExactDbDup = existing.some(ex =>
+          getMeterTypeMeta(ex.meterType).id === getMeterTypeMeta(r.meterType).id &&
+          ex.dateIso === r.dateIso &&
+          Math.abs((Number(ex.value) || 0) - (Number(r.value) || 0)) < 0.01
+        );
+        return Object.assign({}, r, { selected: !isExactDbDup });
+      });
+      meterImportModalState.rows = evaluateMeterPlausibilityJs(rawRows, existing);
+      meterImportModalState.skippedLines = res.skippedLines || [];
+      meterImportModalState.detectedFormat = res.detectedFormat || "";
+      meterImportModalState.errorMsg = "";
+      meterImportModalState.editingLocalId = null;
+      renderModals();
+    }
+
+    function parsePastedMeterText() {
+      if (!meterImportModalState) return;
+      const txt = String(meterImportModalState.pasteText || "").trim();
+      if (!txt) { meterImportModalState.errorMsg = "Bitte zuerst Daten einfügen oder eine Datei wählen."; renderModals(); return; }
+      try {
+        const res = txt.startsWith("{") || txt.startsWith("[")
+          ? parseJsonMeterImportJs(txt, meterImportModalState.defaultMeterType, "Eingefügtes JSON")
+          : parseCsvOrTextJs(txt, meterImportModalState.defaultMeterType, "Eingefügter Text");
+        applyMeterImportParseResult(res);
+      } catch (err) {
+        meterImportModalState.errorMsg = "Fehler beim Einlesen: " + (err.message || String(err));
+        renderModals();
+      }
+    }
+
+    async function handleMeterImportFile(event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+      if (!meterImportModalState) openMeterImportModal("IMPORT");
+      meterImportModalState.busy = true;
+      meterImportModalState.errorMsg = "";
+      renderModals();
+      try {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        const res = await parseMeterImportFileBytesJs(file.name, bytes, meterImportModalState.defaultMeterType);
+        meterImportModalState.busy = false;
+        applyMeterImportParseResult(res);
+      } catch (err) {
+        meterImportModalState.busy = false;
+        meterImportModalState.errorMsg = "Fehler beim Lesen der Datei: " + (err.message || String(err));
+        renderModals();
+      }
+    }
+
+    function reevaluateMeterImportRows() {
+      if (!meterImportModalState) return;
+      meterImportModalState.rows = evaluateMeterPlausibilityJs(meterImportModalState.rows, state.meterReadings || []);
+      renderModals();
+    }
+
+    function toggleMeterImportRowSelected(localId) {
+      if (!meterImportModalState) return;
+      const row = meterImportModalState.rows.find(r => r.localId === localId);
+      if (row) row.selected = !row.selected;
+      reevaluateMeterImportRows();
+    }
+
+    function applySingleMeterImportSuggestion(localId, val) {
+      if (!meterImportModalState) return;
+      const row = meterImportModalState.rows.find(r => r.localId === localId);
+      if (row) { row.value = Number(val); row.selected = true; }
+      reevaluateMeterImportRows();
+    }
+
+    function applyAllMeterImportSuggestions() {
+      if (!meterImportModalState) return;
+      let changed = 0;
+      meterImportModalState.rows.forEach(r => {
+        const fix = (r.issues || []).find(i => i.suggestedValue !== null && i.suggestedValue !== undefined);
+        if (fix) { r.value = Number(fix.suggestedValue); r.selected = true; changed++; }
+      });
+      if (changed > 0) addLog(`✨ ${changed} Plausibilitäts-Korrektur(en) übernommen.`);
+      reevaluateMeterImportRows();
+    }
+
+    function markMeterImportRowReset(localId) {
+      if (!meterImportModalState) return;
+      const row = meterImportModalState.rows.find(r => r.localId === localId);
+      if (row) {
+        row.isMeterReset = true;
+        if (!(row.remarks || []).some(x => x.toLowerCase() === "zählerwechsel")) row.remarks = [...(row.remarks || []), "Zählerwechsel"];
+      }
+      reevaluateMeterImportRows();
+    }
+
+    function startEditMeterImportRow(localId) {
+      if (!meterImportModalState) return;
+      const row = meterImportModalState.rows.find(r => r.localId === localId);
+      if (!row) return;
+      meterImportModalState.editingLocalId = localId;
+      meterImportModalState.editValueText = formatInputNumberDeJs(row.value);
+      meterImportModalState.editDateText = formatIsoToDdMmYyyy(row.dateIso);
+      meterImportModalState.editRemarksText = (row.remarks || []).join(" | ");
+      renderModals();
+    }
+
+    function saveEditMeterImportRow(localId) {
+      if (!meterImportModalState) return;
+      const row = meterImportModalState.rows.find(r => r.localId === localId);
+      if (!row) return;
+      const parsedVal = parseGermanDecimalJs(meterImportModalState.editValueText);
+      const parsedDate = parseFlexibleDateToIsoJs(meterImportModalState.editDateText);
+      if (parsedVal !== null && parsedVal >= 0) row.value = parsedVal;
+      if (parsedDate) row.dateIso = parsedDate.dateIso;
+      row.remarks = splitRemarksCellJs(meterImportModalState.editRemarksText);
+      row.isMeterReset = row.isMeterReset || row.remarks.some(x => x.toLowerCase() === "zählerwechsel");
+      meterImportModalState.editingLocalId = null;
+      reevaluateMeterImportRows();
+    }
+
+    function importSelectedMeterRows() {
+      if (!meterImportModalState) return;
+      ensureMeterStateDefaults(state);
+      const chosen = meterImportModalState.rows.filter(r => r.selected);
+      if (!chosen.length) { meterImportModalState.errorMsg = "Keine Zeilen ausgewählt."; renderModals(); return; }
+
+      if (meterImportModalState.mode === "AUDIT") {
+        let updated = 0;
+        const mapById = new Map((state.meterReadings || []).map(r => [r.id, r]));
+        chosen.forEach(c => {
+          const target = mapById.get(c.existingReadingId);
+          if (!target) return;
+          const changed = Math.abs((Number(target.value) || 0) - c.value) > 1e-6 ||
+            target.dateIso !== c.dateIso ||
+            Boolean(target.isMeterReset) !== Boolean(c.isMeterReset) ||
+            allRemarksForMeterReadingJs(target).join("|") !== (c.remarks || []).join("|");
+          if (changed) {
+            target.value = c.value;
+            target.dateIso = c.dateIso;
+            target.isMeterReset = Boolean(c.isMeterReset);
+            target.remarks = [...(c.remarks || [])];
+            target.note = target.remarks[0] || "";
+            updated++;
+          }
+        });
+        addLog(`🔍 Bestandsprüfung abgeschlossen: ${updated} Eintrag/Einträge aktualisiert.`);
+        meterImportModalState = null;
+        saveState();
+        renderAll();
+        return;
+      }
+
+      let added = 0;
+      const nowMs = Date.now();
+      chosen.forEach((c, idx) => {
+        const id = state.nextId++;
+        state.meterReadings.push({
+          id,
+          meterType: getMeterTypeMeta(c.meterType).id,
+          value: c.value,
+          dateIso: c.dateIso,
+          timeHm: c.timeHm || "",
+          note: (c.remarks || [])[0] || "",
+          remarks: [...(c.remarks || [])],
+          isMeterReset: Boolean(c.isMeterReset),
+          photoDataUrl: "",
+          ocrRawText: "",
+          createdAtEpochMs: nowMs + idx
+        });
+        added++;
+      });
+      addLog(`📥 ${added} Zählerstand/Stände importiert.`);
+      meterImportModalState = null;
+      saveState();
+      renderAll();
+    }
+
+    function renderMeterImportModalHtml() {
+      const m = meterImportModalState;
+      const rows = m.rows || [];
+      const warnCount = rows.filter(r => (r.issues || []).some(i => i.severity === "WARNING" || i.severity === "ERROR")).length;
+      const dupCount = rows.filter(r => (r.issues || []).some(i => i.kind === "DUPLICATE")).length;
+      const fixCount = rows.filter(r => (r.issues || []).some(i => i.suggestedValue !== null && i.suggestedValue !== undefined)).length;
+      const okCount = rows.filter(r => !(r.issues || []).length).length;
+      const selectedCount = rows.filter(r => r.selected).length;
+
+      const filteredRows = rows.filter(r => {
+        if (m.filter === "ISSUES") return (r.issues || []).length > 0;
+        if (m.filter === "OK") return !(r.issues || []).length;
+        return true;
+      });
+
+      const rowsHtml = filteredRows.map(r => {
+        const mt = getMeterTypeMeta(r.meterType);
+        const issues = r.issues || [];
+        const hasWarn = issues.some(i => i.severity === "WARNING" || i.severity === "ERROR");
+        const hasDup = issues.some(i => i.kind === "DUPLICATE");
+        const borderColor = hasWarn ? "#F59E0B" : (hasDup ? "#60A5FA" : "var(--border-slate)");
+        const isEditing = m.editingLocalId === r.localId;
+
+        return `
+          <div style="background:var(--bg-slate); border:1.4px solid ${borderColor}; border-radius:9px; padding:7px 8px; display:flex; flex-direction:column; gap:5px; opacity:${r.selected ? "1" : "0.6"};">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <input type="checkbox" ${r.selected ? "checked" : ""} onchange="toggleMeterImportRowSelected(${r.localId})" />
+              <span style="font-size:11px; font-weight:700; color:${mt.color}; white-space:nowrap;">${mt.icon} ${mt.label}</span>
+              <span style="font-size:11px; color:var(--text-secondary); white-space:nowrap;">${escapeHtml(formatIsoToDdMmYyyy(r.dateIso))}</span>
+              <span style="font-size:12.5px; font-weight:800; color:var(--text-primary); margin-left:auto; white-space:nowrap;">${escapeHtml(formatMeterNumberDeJs(r.value, 2))}</span>
+              <button class="compact-btn" style="padding:2px 6px; font-size:11px;" onclick="startEditMeterImportRow(${r.localId})" title="Bearbeiten">✏️</button>
+            </div>
+            ${r.remarks && r.remarks.length ? `<div style="font-size:10px; color:var(--text-secondary);">📝 ${escapeHtml(r.remarks.join(" • "))}</div>` : ""}
+            ${isEditing ? `
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; padding-top:4px; border-top:1px dashed var(--border-slate);">
+                <input class="field-input" style="font-size:11px; padding:4px 6px;" value="${escapeHtml(m.editDateText)}" placeholder="TT.MM.JJJJ" oninput="meterImportModalState.editDateText=this.value;" />
+                <input class="field-input" style="font-size:11px; padding:4px 6px;" value="${escapeHtml(m.editValueText)}" placeholder="Stand" oninput="meterImportModalState.editValueText=this.value;" />
+                <input class="field-input" style="grid-column:span 2; font-size:11px; padding:4px 6px;" value="${escapeHtml(m.editRemarksText)}" placeholder="Bemerkungen (mit | trennen)" oninput="meterImportModalState.editRemarksText=this.value;" />
+                <button class="compact-btn" style="font-size:11px;" onclick="meterImportModalState.editingLocalId=null; renderModals();">Abbrechen</button>
+                <button class="compact-btn primary" style="font-size:11px;" onclick="saveEditMeterImportRow(${r.localId})">✓ Übernehmen</button>
+              </div>
+            ` : ""}
+            ${issues.map(iss => {
+              const issColor = iss.severity === "WARNING" || iss.severity === "ERROR" ? "#D97706" : "#2563EB";
+              const issBg = iss.severity === "WARNING" || iss.severity === "ERROR" ? "rgba(245,158,11,0.14)" : "rgba(59,130,246,0.12)";
+              return `
+                <div style="background:${issBg}; color:${issColor}; border-radius:7px; padding:5px 7px; font-size:10.5px; display:flex; flex-direction:column; gap:4px;">
+                  <div><b>${iss.kind === "DIGIT_SWAP" ? "🔀 Zahlendreher" : (iss.kind === "DECIMAL_SHIFT" ? "🔢 Kommafehler" : (iss.kind === "BACKWARDS" ? "↩️ Rückläufig" : (iss.kind === "SPIKE" ? "📈 Sprung" : (iss.kind === "DUPLICATE" ? "🔁 Duplikat" : "⚠️ Hinweis"))))}:</b> ${escapeHtml(iss.message)}</div>
+                  <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                    ${iss.suggestedValue !== null && iss.suggestedValue !== undefined ? `<button class="compact-btn primary" style="padding:3px 7px; font-size:10px;" onclick="applySingleMeterImportSuggestion(${r.localId}, ${Number(iss.suggestedValue)})">${escapeHtml(iss.suggestedActionLabel || "Korrektur übernehmen")}</button>` : ""}
+                    ${(iss.kind === "BACKWARDS" || iss.kind === "SPIKE") ? `<button class="compact-btn" style="padding:3px 7px; font-size:10px;" onclick="markMeterImportRowReset(${r.localId})">🔄 Zählerwechsel</button>` : ""}
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }).join("");
+
+      return `
+        <div class="modal-backdrop" onclick="closeMeterImportModal()">
+          <div class="modal" style="max-width:430px;" onclick="event.stopPropagation()">
+            <div class="modal-header-sticky">
+              <div class="modal-title">📥 Import & Prüfung</div>
+              <div class="btn-row" style="gap:4px;">
+                <button class="compact-btn" onclick="exportMeterReadingsCsvJs()" title="Alle Stände als Excel-CSV exportieren">📤 CSV</button>
+                <button class="compact-btn" onclick="closeMeterImportModal()">✕</button>
+              </div>
+            </div>
+
+            <div class="meter-pill-row">
+              <button class="meter-pill ${m.mode === "IMPORT" ? "active" : ""}" style="${m.mode === "IMPORT" ? "border-color:var(--accent-steel); color:var(--accent-steel);" : ""}" onclick="switchMeterImportTab('IMPORT')">📥 Importieren</button>
+              <button class="meter-pill ${m.mode === "AUDIT" ? "active" : ""}" style="${m.mode === "AUDIT" ? "border-color:var(--accent-steel); color:var(--accent-steel);" : ""}" onclick="switchMeterImportTab('AUDIT')">🔍 Bestand prüfen</button>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:8px; max-height:66vh; overflow-y:auto; padding-right:2px;">
+              ${m.mode === "IMPORT" ? `
+                <div style="font-size:10.5px; color:var(--text-secondary);">Unterstützt <b>CSV, TSV/TXT, Excel (.xlsx), LibreOffice (.ods), JSON & ZIP</b>. Zahlendreher & Kommafehler werden automatisch erkannt.</div>
+                <div class="meter-pill-row">
+                  ${METER_TYPES.map(mt => {
+                    const act = m.defaultMeterType === mt.id;
+                    return `<button class="meter-pill ${act ? "active" : ""}" style="${act ? `border-color:${mt.color}; color:${mt.color};` : ""}" onclick="meterImportModalState.defaultMeterType='${mt.id}'; renderModals();">${mt.icon} ${mt.label}</button>`;
+                  }).join("")}
+                </div>
+                <div class="btn-row">
+                  <button class="compact-btn primary" style="flex:1; text-align:center;" onclick="document.getElementById('meter-import-file-input').click()">📄 Datei wählen</button>
+                  <button class="compact-btn" onclick="parsePastedMeterText()">🔎 Text prüfen</button>
+                </div>
+                <textarea class="field-input" style="min-height:68px; font-family:monospace; font-size:10.5px; resize:vertical;" placeholder="Oder Daten einfügen, z.B.:\nDatum;Strom;Gas;Wasser;Bemerkung\n01.01.2025;14200;2400;112;Jahresanfang" oninput="meterImportModalState.pasteText=this.value;">${escapeHtml(m.pasteText)}</textarea>
+              ` : `
+                <div style="font-size:10.5px; color:var(--text-secondary);">Prüft alle gespeicherten Stände auf <b>Zahlendreher</b>, <b>Kommafehler</b>, rückläufige Werte & ungewöhnliche Verbrauchssprünge.</div>
+              `}
+
+              ${m.busy ? `<div style="font-size:11.5px; color:var(--accent-steel); font-weight:700; text-align:center; padding:8px;">⏳ Datei wird eingelesen & geprüft…</div>` : ""}
+              ${m.errorMsg ? `<div style="background:rgba(239,68,68,0.14); color:#DC2626; border-radius:8px; padding:7px 9px; font-size:11px; font-weight:600;">⚠️ ${escapeHtml(m.errorMsg)}</div>` : ""}
+
+              ${rows.length ? `
+                <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center; font-size:10.5px;">
+                  ${m.detectedFormat ? `<span style="background:var(--bg-slate); padding:3px 7px; border-radius:99px; font-weight:700;">${escapeHtml(m.detectedFormat)}</span>` : ""}
+                  <span style="background:rgba(34,197,94,0.14); color:#16A34A; padding:3px 7px; border-radius:99px; font-weight:700;">✓ ${okCount} OK</span>
+                  ${warnCount ? `<span style="background:rgba(245,158,11,0.16); color:#D97706; padding:3px 7px; border-radius:99px; font-weight:700;">⚠ ${warnCount} Auffällig</span>` : ""}
+                  ${dupCount ? `<span style="background:rgba(59,130,246,0.14); color:#2563EB; padding:3px 7px; border-radius:99px; font-weight:700;">🔁 ${dupCount} Dup.</span>` : ""}
+                </div>
+                <div class="meter-pill-row">
+                  <button class="meter-pill ${m.filter === "ALL" ? "active" : ""}" onclick="meterImportModalState.filter='ALL'; renderModals();">Alle (${rows.length})</button>
+                  <button class="meter-pill ${m.filter === "ISSUES" ? "active" : ""}" onclick="meterImportModalState.filter='ISSUES'; renderModals();">⚠ Auffällig (${warnCount + dupCount})</button>
+                  <button class="meter-pill ${m.filter === "OK" ? "active" : ""}" onclick="meterImportModalState.filter='OK'; renderModals();">✓ OK (${okCount})</button>
+                </div>
+                ${fixCount > 0 ? `<button class="compact-btn primary" style="width:100%; text-align:center;" onclick="applyAllMeterImportSuggestions()">✨ Alle ${fixCount} Korrekturvorschläge anwenden</button>` : ""}
+                <div style="display:flex; flex-direction:column; gap:6px;">
+                  ${rowsHtml || `<div style="font-size:11px; color:var(--text-muted); text-align:center; padding:12px;">Keine Einträge in diesem Filter.</div>`}
+                </div>
+              ` : (!m.busy ? `<div style="font-size:11px; color:var(--text-muted); text-align:center; padding:10px;">${m.mode === "AUDIT" ? "Noch keine Zählerstände gespeichert." : "Noch keine Daten geladen."}</div>` : "")}
+
+              ${(m.skippedLines && m.skippedLines.length) ? `
+                <details style="background:var(--bg-slate); border-radius:8px; padding:6px 8px; font-size:10.5px;">
+                  <summary style="cursor:pointer; font-weight:700; color:var(--text-secondary);">⏭ ${m.skippedLines.length} übersprungene Zeile(n) anzeigen</summary>
+                  <div style="margin-top:5px; color:var(--text-muted); display:flex; flex-direction:column; gap:2px;">
+                    ${m.skippedLines.slice(0, 40).map(l => `<div>• ${escapeHtml(l)}</div>`).join("")}
+                  </div>
+                </details>
+              ` : ""}
+            </div>
+
+            <div class="modal-footer" style="justify-content:space-between;">
+              <button class="compact-btn" onclick="closeMeterImportModal()">Schließen</button>
+              ${rows.length ? `<button class="compact-btn primary" style="font-weight:700;" onclick="importSelectedMeterRows()">${m.mode === "AUDIT" ? `💾 Änderungen speichern (${selectedCount})` : `📥 ${selectedCount} Stände importieren`}</button>` : ""}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // Backup & Restore (.zip mit separaten Fotos + CSV, 100% .json-kompatibel)
+    // =========================================================================
     async function copyBackupJsonToClipboard() {
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.83",
+        version: "1.0.84",
         createdAt: dateStr,
         state
       };
@@ -12111,23 +13815,63 @@
         await navigator.clipboard.writeText(jsonStr);
         addLog(`📋 Vollständiges JSON-Backup (${state.persons.length} Kontakte, ${(state.meterReadings || []).length} Zählerstände, ${(state.wichtelGroups || []).length} Wichtelrunden, ${(state.wichtelHistory || []).length} Historie) in Zwischenablage kopiert.`);
       } catch (e) {
-        addLog("⚠️ Zwischenablage nicht verfügbar – nutze den .json Download.");
+        addLog("⚠️ Zwischenablage nicht verfügbar – nutze den .zip Download.");
       }
     }
 
     async function sendBackupViaEmail() {
       const dateStr = formatIsoToDdMmYyyy(todayIso());
-      const fileName = `Remember-Me-Sicherung-${dateStr}.json`;
+      const fileName = `Remember-Me-Sicherung-${dateStr}.zip`;
+      const zipEntries = [];
+      let photoCount = 0;
+
+      // Zustand klonen & binäre Fotos in photos/ auslagern (SVG-Porträts bleiben inline)
+      const clonedState = JSON.parse(JSON.stringify(state));
+      if (Array.isArray(clonedState.persons)) {
+        clonedState.persons.forEach(p => {
+          const img = dataUrlOrBase64ToBytesJs(p.photoBase64);
+          if (img) {
+            const entryPath = `photos/contacts/contact_${p.id}.${img.ext}`;
+            zipEntries.push({ name: entryPath, data: img.bytes, compress: false });
+            p.photoFile = entryPath;
+            delete p.photoBase64;
+            photoCount++;
+          }
+        });
+      }
+      if (Array.isArray(clonedState.meterReadings)) {
+        clonedState.meterReadings.forEach(mr => {
+          const img = dataUrlOrBase64ToBytesJs(mr.photoDataUrl || mr.photoBase64);
+          if (img) {
+            const entryPath = `photos/meters/meter_${mr.id}.${img.ext}`;
+            zipEntries.push({ name: entryPath, data: img.bytes, compress: false });
+            mr.photoFile = entryPath;
+            delete mr.photoDataUrl;
+            delete mr.photoBase64;
+            photoCount++;
+          }
+        });
+      }
+
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.83",
+        format: "remember-me-zip-v1",
+        version: "1.0.84",
         createdAt: dateStr,
-        state
+        state: clonedState
       };
-      const jsonStr = JSON.stringify(backupPayload, null, 2);
-      const blob = new Blob([jsonStr], { type: "application/json" });
+      const enc = new TextEncoder();
+      const orderedEntries = [
+        { name: "backup.json", data: enc.encode(JSON.stringify(backupPayload, null, 2)), compress: true }
+      ];
+      if ((state.meterReadings || []).length > 0) {
+        orderedEntries.push({ name: "zaehlerstaende.csv", data: enc.encode(buildMeterCsvJs(state.meterReadings)), compress: true });
+      }
+      orderedEntries.push(...zipEntries);
 
-      // Sicherungsdatei herunterladen
+      const zipBytes = await buildZipUint8Array(orderedEntries);
+      const blob = new Blob([zipBytes], { type: "application/zip" });
+
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -12137,64 +13881,112 @@
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 3000);
 
-      // Falls Web Share API mit Dateien verfügbar ist (Mobilbrowser)
       try {
-        const file = new File([blob], fileName, { type: "application/json" });
+        const file = new File([blob], fileName, { type: "application/zip" });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({
-            title: `Remember Me Sicherung (${dateStr})`,
-            text: `Sicherungsdatei (${state.persons.length} Kontakte, ${state.relations.length} Beziehungen, ${(state.meterReadings || []).length} Zählerstände)`,
+            title: `Remember Me ZIP-Sicherung (${dateStr})`,
+            text: `ZIP-Archiv (${state.persons.length} Kontakte, ${(state.meterReadings || []).length} Zählerstände, ${photoCount} Fotos)`,
             files: [file]
           });
-          addLog(`Sicherungsdatei "${fileName}" geteilt.`);
+          addLog(`📦 ZIP-Sicherung "${fileName}" geteilt (${photoCount} Fotos, ${(zipBytes.length / 1024).toFixed(1)} KB).`);
           return;
         }
       } catch (e) {}
 
-      // Mail-Programm öffnen
       const recipient = (state.backupEmail || "").trim();
-      const subject = `Remember Me – Sicherung vom ${dateStr}`;
-      const body = `Hallo,\n\nanbei die Remember Me Sicherung vom ${dateStr} (${state.persons.length} Kontakte, ${state.relations.length} Beziehungen, ${(state.meterReadings || []).length} Zählerstände).\nDie Datei "${fileName}" wurde heruntergeladen und kann dieser E-Mail angehängt werden.\n\n--- Sicherungsdaten (JSON) ---\n${jsonStr}`;
-      window.location.href = `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-      addLog(`Sicherungsdatei "${fileName}" erstellt und Mail-Versand geöffnet.`);
+      const subject = `Remember Me – ZIP-Sicherung vom ${dateStr}`;
+      const body = `Hallo,\n\nanbei die Remember Me ZIP-Sicherung (${fileName}) vom ${dateStr}.\nInhalt: backup.json, photos/ (${photoCount} Fotos) und zaehlerstaende.csv.\n(${state.persons.length} Kontakte, ${state.relations.length} Beziehungen, ${(state.meterReadings || []).length} Zählerstände).`;
+      if (recipient) {
+        window.location.href = `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      }
+      addLog(`📦 ZIP-Sicherung "${fileName}" heruntergeladen (${photoCount} Fotos, ${(zipBytes.length / 1024).toFixed(1)} KB).`);
       saveState();
     }
 
-    function importBackupFile(event) {
+    async function importBackupFile(event) {
       const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = e => {
-        try {
-          const parsed = JSON.parse(e.target.result);
-          const importedState = parsed.state || parsed;
-          if (importedState && (Array.isArray(importedState.persons) || Array.isArray(importedState.meterReadings) || Array.isArray(importedState.meterReminders))) {
-            state = ensureMeterStateDefaults(Object.assign({
-              ownPairingCode: state.ownPairingCode || ("KC-ME-" + Math.floor(1000 + Math.random() * 9000)),
-              nextId: 10,
-              persons: [],
-              relations: [],
-              specialEvents: [],
-              directMessages: [],
-              wichtelGroups: []
-            }, importedState));
-            state.meterReadings = (state.meterReadings || []).map(mr => {
-              const b64 = mr.photoBase64 || "";
-              const dataUrl = mr.photoDataUrl || (b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : "");
-              const rems = allRemarksForMeterReadingJs(mr);
-              return Object.assign({}, mr, { photoDataUrl: dataUrl, remarks: rems });
-            });
-            selectedTreeRootId = state.persons[0] ? state.persons[0].id : null;
-            showOptionsDialog = false;
-            addLog(`Sicherung aus "${file.name}" erfolgreich wiederhergestellt (${state.persons.length} Kontakte, ${state.meterReadings.length} Zählerstände, ${state.meterReminders.length} Ablese-Erinnerungen).`);
-            saveState();
-          }
-        } catch (err) {
-          addLog("Fehler beim Laden der Sicherungsdatei.");
-        }
-      };
-      reader.readAsText(file);
       event.target.value = "";
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let jsonText = "";
+        const photoMap = new Map();
+        let isZip = false;
+
+        if (isZipBytesJs(bytes)) {
+          isZip = true;
+          const entries = await parseZipUint8Array(bytes);
+          const dec = new TextDecoder("utf-8");
+          let fallbackJson = "";
+          for (const [k, v] of entries.entries()) {
+            const kl = k.toLowerCase();
+            if (kl === "backup.json") jsonText = dec.decode(v);
+            else if (kl.endsWith(".json") && !fallbackJson) fallbackJson = dec.decode(v);
+            else if (kl.startsWith("photos/")) photoMap.set(kl, v);
+          }
+          if (!jsonText) jsonText = fallbackJson;
+          if (!jsonText) throw new Error("Keine backup.json im ZIP-Archiv gefunden.");
+        } else {
+          jsonText = decodeBytesWithFallbackJs(bytes);
+        }
+
+        const parsed = JSON.parse(jsonText);
+        const importedState = parsed.state || parsed;
+        if (importedState && (Array.isArray(importedState.persons) || Array.isArray(importedState.meterReadings) || Array.isArray(importedState.meterReminders))) {
+          state = ensureMeterStateDefaults(Object.assign({
+            ownPairingCode: state.ownPairingCode || ("KC-ME-" + Math.floor(1000 + Math.random() * 9000)),
+            nextId: 10,
+            persons: [],
+            relations: [],
+            specialEvents: [],
+            directMessages: [],
+            wichtelGroups: []
+          }, importedState));
+
+          const guessMime = (pf) => {
+            const l = pf.toLowerCase();
+            if (l.endsWith(".png")) return "image/png";
+            if (l.endsWith(".webp")) return "image/webp";
+            return "image/jpeg";
+          };
+
+          state.persons = (state.persons || []).map(p => {
+            const pf = sanitizeZipEntryPathJs(p.photoFile || "").toLowerCase();
+            if (pf && photoMap.has(pf)) {
+              const copy = Object.assign({}, p, { photoBase64: bytesToDataUrlJs(photoMap.get(pf), guessMime(pf)) });
+              delete copy.photoFile;
+              return copy;
+            }
+            return p;
+          });
+
+          state.meterReadings = (state.meterReadings || []).map(mr => {
+            const pf = sanitizeZipEntryPathJs(mr.photoFile || "").toLowerCase();
+            let dataUrl = "";
+            if (pf && photoMap.has(pf)) {
+              dataUrl = bytesToDataUrlJs(photoMap.get(pf), guessMime(pf));
+            } else {
+              const b64 = mr.photoBase64 || "";
+              dataUrl = mr.photoDataUrl || (b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : "");
+            }
+            const rems = allRemarksForMeterReadingJs(mr);
+            const copy = Object.assign({}, mr, { photoDataUrl: dataUrl, remarks: rems });
+            delete copy.photoFile;
+            return copy;
+          });
+
+          selectedTreeRootId = state.persons[0] ? state.persons[0].id : null;
+          showOptionsDialog = false;
+          addLog(`${isZip ? "📦 ZIP-" : "📄 JSON-"}Sicherung aus "${file.name}" wiederhergestellt (${state.persons.length} Kontakte, ${state.meterReadings.length} Zählerstände, ${state.meterReminders.length} Erinnerungen, ${photoMap.size} Fotos aus Archiv).`);
+          saveState();
+        } else {
+          addLog("⚠️ Unbekanntes Backup-Format.");
+        }
+      } catch (err) {
+        addLog("⚠️ Fehler beim Laden der Sicherungsdatei: " + (err.message || String(err)));
+      }
     }
 
     function escapeHtml(str) {
@@ -12209,7 +14001,7 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.83 gestartet.");
+    addLog("Remember Me v1.0.84 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
     checkDueMeterRemindersJs();

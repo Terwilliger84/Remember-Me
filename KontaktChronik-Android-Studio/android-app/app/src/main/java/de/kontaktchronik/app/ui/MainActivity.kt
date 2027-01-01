@@ -74,6 +74,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import de.kontaktchronik.app.data.AppDatabase
+import de.kontaktchronik.app.data.BackupZipHelper
 import de.kontaktchronik.app.data.ContactDeduplicator
 import de.kontaktchronik.app.data.ContactsSyncRepository
 import de.kontaktchronik.app.data.DeviceContactFullDetails
@@ -3758,7 +3759,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.83",
+                "Remember Me v1.0.84",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -4603,6 +4604,12 @@ fun KontaktChronikApp(
                     onConfirmDelete = { msg, act ->
                         pendingConfirmMessage = msg
                         pendingConfirmAction = act
+                    },
+                    onImportReadings = { list ->
+                        scope.launch {
+                            db.upsertMeterReadings(list)
+                            syncStatus = "${list.size} Zählerstände importiert"
+                        }
                     }
                 )
             }
@@ -5090,11 +5097,18 @@ fun KontaktChronikApp(
         var isRestoringBackup by remember { mutableStateOf(false) }
         val optionsScrollState = rememberScrollState()
 
-        fun buildBackupJsonObject(): JSONObject {
+        fun buildBackupJsonObject(
+            embedPhotosInline: Boolean = true,
+            contactPhotoCollector: MutableMap<String, ByteArray>? = null,
+            meterPhotoCollector: MutableMap<String, ByteArray>? = null
+        ): JSONObject {
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.83")
+                put("version", "1.0.84")
+                if (!embedPhotosInline) {
+                    put("format", "remember-me-zip-v1")
+                }
                 put("themeMode", appThemeMode)
                 put("treeEnabled", treeEnabled)
                 put("metersEnabled", metersEnabled)
@@ -5121,7 +5135,21 @@ fun KontaktChronikApp(
                             put("email", p.email)
                             put("appPeerId", p.appPeerId)
                             put("notes", p.notes)
-                            put("photoBase64", p.photoBase64)
+                            if (embedPhotosInline || contactPhotoCollector == null) {
+                                put("photoBase64", p.photoBase64)
+                            } else {
+                                val rawB64 = p.photoBase64.substringAfter("base64,", p.photoBase64).trim()
+                                val jpgBytes = if (rawB64.isNotBlank()) {
+                                    runCatching { Base64.decode(rawB64, Base64.DEFAULT) }.getOrNull()
+                                } else null
+                                if (jpgBytes != null && jpgBytes.isNotEmpty()) {
+                                    val entryPath = "photos/contacts/contact_${p.id}.jpg"
+                                    contactPhotoCollector[entryPath] = jpgBytes
+                                    put("photoFile", entryPath)
+                                } else {
+                                    put("photoBase64", "")
+                                }
+                            }
                             put("extraInfos", appPrefs.getString("extra_infos_${p.id}", "").orEmpty())
                             put("timerEnabled", p.timerEnabled)
                             put("timerInterval", p.timerInterval)
@@ -5161,7 +5189,6 @@ fun KontaktChronikApp(
                 put("specialEvents", evArr)
                 val mrArr = JSONArray()
                 meterReadings.forEach { mr ->
-                    val b64 = if (mr.photoPath.isNotBlank()) MeterPhotoStorage.readPhotoAsBase64(context, mr.photoPath) else ""
                     mrArr.put(
                         JSONObject().apply {
                             put("id", mr.id)
@@ -5172,7 +5199,19 @@ fun KontaktChronikApp(
                             put("note", mr.note)
                             put("remarks", JSONArray(parseRemarksJson(mr.remarksJson)))
                             put("isMeterReset", mr.isMeterReset)
-                            put("photoBase64", b64)
+                            if (embedPhotosInline || meterPhotoCollector == null) {
+                                val b64 = if (mr.photoPath.isNotBlank()) MeterPhotoStorage.readPhotoAsBase64(context, mr.photoPath) else ""
+                                put("photoBase64", b64)
+                            } else {
+                                val jpgBytes = if (mr.photoPath.isNotBlank()) MeterPhotoStorage.readPhotoBytes(context, mr.photoPath) else null
+                                if (jpgBytes != null && jpgBytes.isNotEmpty()) {
+                                    val entryPath = "photos/meters/meter_${mr.id}.jpg"
+                                    meterPhotoCollector[entryPath] = jpgBytes
+                                    put("photoFile", entryPath)
+                                } else {
+                                    put("photoBase64", "")
+                                }
+                            }
                             put("ocrRawText", mr.ocrRawText)
                             put("createdAtEpochMs", mr.createdAtEpochMs)
                         }
@@ -5204,7 +5243,10 @@ fun KontaktChronikApp(
             }
         }
 
-        suspend fun restoreBackupFromJson(rawJson: String): Result<String> = runCatching {
+        suspend fun restoreBackupFromJson(
+            rawJson: String,
+            photoFiles: Map<String, ByteArray> = emptyMap()
+        ): Result<String> = runCatching {
             val clean = rawJson.removePrefix("\uFEFF").trim()
             if (clean.isBlank()) throw IllegalArgumentException("Die Sicherungsdaten sind leer.")
             if (!clean.startsWith("{")) throw IllegalArgumentException("Kein gültiges JSON-Backup (muss mit { beginnen).")
@@ -5242,7 +5284,10 @@ fun KontaktChronikApp(
                                     (ep.birthdayIso.isNullOrBlank() || birthdayIso.isNullOrBlank() || ep.birthdayIso == birthdayIso))
                         }
                         val isHid = po.optBoolean("isHidden", existing?.isHidden ?: false)
-                        val photo = po.optString("photoBase64", "").ifBlank { existing?.photoBase64.orEmpty() }
+                        val zipContactPhoto = po.optString("photoFile", "").trim().takeIf { it.isNotBlank() }?.let { pf ->
+                            photoFiles[pf]?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+                        }.orEmpty()
+                        val photo = zipContactPhoto.ifBlank { po.optString("photoBase64", "") }.ifBlank { existing?.photoBase64.orEmpty() }
                         val entity = PersonEntity(
                             id = existing?.id ?: 0L,
                             name = name,
@@ -5355,10 +5400,14 @@ fun KontaktChronikApp(
                             it.meterType == mType && it.dateIso == dIso && kotlin.math.abs(it.value - valNum) < 0.0001
                         }
                         if (duplicate) continue
+                        val zipMeterPhotoFile = mo.optString("photoFile", "").trim()
+                        val zipMeterBytes = if (zipMeterPhotoFile.isNotBlank()) photoFiles[zipMeterPhotoFile] else null
                         val photoB64 = mo.optString("photoBase64", "").ifBlank { mo.optString("photoDataUrl", "") }
-                        val savedPhotoPath = if (photoB64.isNotBlank()) {
-                            MeterPhotoStorage.saveBase64ToPhotoFile(context, photoB64)
-                        } else ""
+                        val savedPhotoPath = when {
+                            zipMeterBytes != null && zipMeterBytes.isNotEmpty() -> MeterPhotoStorage.saveJpegBytesToPhotoFile(context, zipMeterBytes)
+                            photoB64.isNotBlank() -> MeterPhotoStorage.saveBase64ToPhotoFile(context, photoB64)
+                            else -> ""
+                        }
                         val remArr = mo.optJSONArray("remarks")
                         val remList = if (remArr != null) {
                             (0 until remArr.length()).mapNotNull { idx -> remArr.optString(idx, "").trim().takeIf { it.isNotBlank() } }
@@ -5528,14 +5577,11 @@ fun KontaktChronikApp(
                 scope.launch {
                     val readResult = runCatching {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            context.contentResolver.openInputStream(uri)
-                                ?.bufferedReader(Charsets.UTF_8)
-                                ?.use { it.readText() }
-                                ?: throw IllegalStateException("Datei konnte nicht geöffnet werden.")
+                            BackupZipHelper.readBackupPayloadFromUri(context, uri)
                         }
                     }
                     val finalResult = readResult.fold(
-                        onSuccess = { raw -> restoreBackupFromJson(raw) },
+                        onSuccess = { payload -> restoreBackupFromJson(payload.jsonText, payload.photoFiles) },
                         onFailure = { err -> Result.failure(err) }
                     )
                     isRestoringBackup = false
@@ -5904,8 +5950,8 @@ fun KontaktChronikApp(
                 ) {
                     Text("💾 Backup", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     InfoHintIcon(
-                        title = "Backup & Wiederherstellung",
-                        text = "Sichert oder lädt alle Kontakte, Fotos, Beziehungen, Erinnerungen, Zählerstände (inkl. Fotos) und Wichtelrunden als JSON-Datei."
+                        title = "Backup & Wiederherstellung (.zip / .json)",
+                        text = "Erstellt ein kompaktes ZIP-Archiv mit backup.json, allen Kontakt-/Zählerfotos als echte JPG-Dateien (photos/) und zaehlerstaende.csv für Excel. Beim Laden werden sowohl .zip als auch ältere .json-Backups unterstützt."
                     )
                 }
                 OutlinedTextField(
@@ -5922,13 +5968,26 @@ fun KontaktChronikApp(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    CompactButton("📧 Senden", modifier = Modifier.weight(1f)) {
+                    CompactButton("📦 Backup (.zip)", modifier = Modifier.weight(1f)) {
                         try {
                             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
-                            val rootJson = buildBackupJsonObject()
-                            val fileName = "Remember-Me-Sicherung-$dateStr.json"
+                            val contactPhotos = mutableMapOf<String, ByteArray>()
+                            val meterPhotos = mutableMapOf<String, ByteArray>()
+                            val rootJson = buildBackupJsonObject(
+                                embedPhotosInline = false,
+                                contactPhotoCollector = contactPhotos,
+                                meterPhotoCollector = meterPhotos
+                            )
+                            val metersCsv = MeterCsvExporter.buildGermanCsv(meterReadings, meterConfigs)
+                            val fileName = "Remember-Me-Sicherung-$dateStr.zip"
                             val backupFile = File(context.cacheDir, fileName)
-                            backupFile.writeText(rootJson.toString(2))
+                            BackupZipHelper.writeBackupZipFile(
+                                targetFile = backupFile,
+                                rootJson = rootJson,
+                                contactPhotos = contactPhotos,
+                                meterPhotos = meterPhotos,
+                                metersCsvContent = metersCsv
+                            )
 
                             val uri = FileProvider.getUriForFile(
                                 context,
@@ -5936,33 +5995,33 @@ fun KontaktChronikApp(
                                 backupFile
                             )
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/json"
+                                type = "application/zip"
                                 if (backupEmail.isNotBlank()) {
                                     putExtra(Intent.EXTRA_EMAIL, arrayOf(backupEmail.trim()))
                                 }
-                                putExtra(Intent.EXTRA_SUBJECT, "Remember Me – Sicherung vom $dateStr")
+                                putExtra(Intent.EXTRA_SUBJECT, "Remember Me – Sicherung vom $dateStr (.zip)")
                                 putExtra(
                                     Intent.EXTRA_TEXT,
-                                    "Anbei die Remember Me Sicherungsdatei ($fileName) vom $dateStr (${persons.size} Kontakte, ${relations.size} Beziehungen, ${meterReadings.size} Zählerstände, ${meterReminders.size} Ablese-Erinnerungen, ${wichtelGroups.size} Wichtelrunden, ${wichtelHistory.size} Historie)."
+                                    "Anbei die Remember Me ZIP-Sicherung ($fileName) vom $dateStr (${persons.size} Kontakte, ${relations.size} Beziehungen, ${meterReadings.size} Zählerstände, ${meterReminders.size} Ablese-Erinnerungen, ${contactPhotos.size + meterPhotos.size} Fotos, ${wichtelGroups.size} Wichtelrunden). Enthält backup.json, photos/ und zaehlerstaende.csv."
                                 )
                                 putExtra(Intent.EXTRA_STREAM, uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            backupFeedback = "✅ Sicherungsdatei erstellt"
-                            context.startActivity(Intent.createChooser(sendIntent, "Sicherung per Mail senden"))
+                            backupFeedback = "✅ ZIP-Sicherung erstellt (${(backupFile.length() / 1024L).coerceAtLeast(1L)} KB)"
+                            context.startActivity(Intent.createChooser(sendIntent, "ZIP-Sicherung speichern oder senden"))
                         } catch (e: Exception) {
                             backupFeedback = "⚠️ Fehler beim Erstellen: ${e.localizedMessage ?: "unbekannt"}"
                             syncStatus = backupFeedback
                         }
                     }
-                    CompactButton("📋 Kopieren", modifier = Modifier.weight(1f)) {
+                    CompactButton("📋 JSON", modifier = Modifier.weight(0.75f)) {
                         runCatching {
-                            clipboardManager.setText(AnnotatedString(buildBackupJsonObject().toString(2)))
+                            clipboardManager.setText(AnnotatedString(buildBackupJsonObject(embedPhotosInline = true).toString(2)))
                         }.onSuccess {
-                            backupFeedback = "✅ Backup in Zwischenablage kopiert"
+                            backupFeedback = "✅ JSON-Backup in Zwischenablage kopiert"
                             syncStatus = "Backup in Zwischenablage kopiert"
                         }.onFailure {
-                            backupFeedback = "⚠️ Zu groß für Zwischenablage – bitte „📧 Senden“ nutzen"
+                            backupFeedback = "⚠️ Zu groß für Zwischenablage – bitte „📦 Backup (.zip)“ nutzen"
                             syncStatus = backupFeedback
                         }
                     }
@@ -5972,7 +6031,7 @@ fun KontaktChronikApp(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     CompactButton(
-                        label = if (isRestoringBackup) "⏳ Lädt…" else "📂 Datei laden",
+                        label = if (isRestoringBackup) "⏳ Lädt…" else "📂 .zip/.json laden",
                         modifier = Modifier.weight(1f)
                     ) {
                         if (!isRestoringBackup) {
