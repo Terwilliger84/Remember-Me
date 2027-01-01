@@ -12,8 +12,8 @@ android {
         applicationId = "de.kontaktchronik.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 182
-        versionName = "1.0.82"
+        versionCode = 183
+        versionName = "1.0.83"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -56,7 +56,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
 
-    // Room Database for local persistence (contacts without phone, relations, timers, special events)
+    // Room Database for local persistence (contacts without phone, relations, timers, special events, meters)
     val roomVersion = "2.6.1"
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
@@ -64,4 +64,8 @@ dependencies {
 
     // WorkManager for periodic birthday, timer, and special event checks
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+
+    // Offline OCR for automatic meter reading from photos + EXIF orientation handling
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 }

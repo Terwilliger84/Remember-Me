@@ -354,6 +354,41 @@ object RememberMeWidgetHelper {
             }
         }
 
+        // Zähler-Ablese-Erinnerungen (Strom, Gas, Wasser)
+        val metersEnabled = prefs.getBoolean("meters_enabled", true)
+        if (metersEnabled) {
+            val meterReminders = dao.getAllMeterRemindersOnce().filter { it.enabled }
+            for (rem in meterReminders) {
+                val remDate = de.kontaktchronik.app.meters.MeterReminderMath.parseNextDate(rem, today)
+                val diff = ChronoUnit.DAYS.between(today, remDate)
+                if (diff <= 90L) {
+                    val sortDays = diff.coerceAtLeast(0L)
+                    val ddMm = "%02d.%02d.".format(remDate.dayOfMonth, remDate.monthValue)
+                    val badge = when {
+                        diff < 0L -> "Überf."
+                        diff == 0L -> "Heute"
+                        diff == 1L -> "Morgen"
+                        else -> "${diff}T"
+                    }
+                    candidates += Triple(
+                        sortDays,
+                        1,
+                        WidgetRowItem(
+                            key = "meter_${rem.id}",
+                            personId = -1L,
+                            icon = de.kontaktchronik.app.meters.meterIconForScope(rem.meterType),
+                            name = rem.title,
+                            shortMeta = "Zähler ($ddMm)",
+                            compactDateOnly = ddMm,
+                            popupReason = "Zähler ablesen: ${rem.title}",
+                            badge = badge,
+                            isTodayOrDue = diff <= 0L
+                        )
+                    )
+                }
+            }
+        }
+
         val sorted = candidates
             .sortedWith(
                 compareBy<Triple<Long, Int, WidgetRowItem>> { it.first }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.82 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.83 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -441,8 +441,8 @@
     /* Kompakte Icon-Navigation */
     .nav-tabs {
       display: grid;
-      grid-template-columns: repeat(6, 1fr);
-      gap: 5px;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
       margin-bottom: 12px;
       background: var(--card-slate);
       border: 1px solid var(--border-slate);
@@ -453,8 +453,93 @@
 
     @media (max-width: 480px) {
       .nav-tabs {
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, 1fr);
       }
+    }
+
+    .meter-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+    .meter-kpi-card {
+      background: var(--card-slate);
+      border: 1px solid var(--border-slate);
+      border-radius: 11px;
+      padding: 8px 9px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: border-color 0.15s ease, transform 0.12s ease;
+    }
+    .meter-kpi-card:hover {
+      border-color: var(--accent-steel);
+    }
+    .meter-kpi-bar {
+      height: 3px;
+      border-radius: 2px;
+      margin-bottom: 2px;
+    }
+    .meter-stat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+    .meter-stat-tile {
+      background: var(--bg-slate);
+      border: 1px solid var(--border-slate);
+      border-radius: 9px;
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .meter-pill-row {
+      display: flex;
+      gap: 5px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      align-items: center;
+      flex-wrap: nowrap;
+    }
+    .meter-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--btn-bg);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-slate);
+      border-radius: 8px;
+      padding: 5px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .meter-pill.active {
+      font-weight: 700;
+    }
+    .meter-photo-thumb {
+      width: 48px;
+      height: 48px;
+      border-radius: 8px;
+      object-fit: cover;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .meter-remark-chip {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-slate);
+      border: 1px solid var(--border-slate);
+      color: var(--text-secondary);
+      border-radius: 7px;
+      padding: 2px 7px;
+      font-size: 10.5px;
+      white-space: nowrap;
     }
 
     .nav-tab {
@@ -1237,6 +1322,8 @@
   <div id="info-hint-root"></div>
   <input type="file" id="backup-file-input" accept=".json" style="display:none;" onchange="importBackupFile(event)" />
   <input type="file" id="contact-photo-file-input" accept="image/*" style="display:none;" onchange="handleContactPhotoFile(event)" />
+  <input type="file" id="meter-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="handleMeterPhotoFile(event)" />
+  <input type="file" id="meter-gallery-input" accept="image/*" style="display:none;" onchange="handleMeterPhotoFile(event)" />
 
   <script>
     const APP_INFO_HINTS = {};
@@ -1499,25 +1586,58 @@
     let detailPersonId = null;
     let popupState = null;
 
+    function defaultMeterConfigs() {
+      return {
+        STROM: { meterType: "STROM", customName: "", meterNumber: "", unit: "kWh", pricePerUnit: null, gasKwhFactor: 10.5, generalNotes: "" },
+        GAS: { meterType: "GAS", customName: "", meterNumber: "", unit: "m³", pricePerUnit: null, gasKwhFactor: 10.5, generalNotes: "" },
+        WASSER: { meterType: "WASSER", customName: "", meterNumber: "", unit: "m³", pricePerUnit: null, gasKwhFactor: 10.5, generalNotes: "" }
+      };
+    }
+
+    function ensureMeterStateDefaults(st) {
+      if (!st || typeof st !== "object") return st;
+      if (typeof st.metersEnabled !== "boolean") st.metersEnabled = true;
+      if (!Array.isArray(st.meterReadings)) st.meterReadings = [];
+      if (!Array.isArray(st.meterReminders)) st.meterReminders = [];
+      const defs = defaultMeterConfigs();
+      if (!st.meterConfigs || typeof st.meterConfigs !== "object") {
+        st.meterConfigs = defs;
+      } else {
+        ["STROM", "GAS", "WASSER"].forEach(k => {
+          st.meterConfigs[k] = Object.assign({}, defs[k], st.meterConfigs[k] || {});
+        });
+      }
+      return st;
+    }
+
     function loadState() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        try { return JSON.parse(raw); } catch (e) {}
+        try { return ensureMeterStateDefaults(JSON.parse(raw)); } catch (e) {}
       }
       const code = "KC-ME-" + Math.floor(1000 + Math.random() * 9000);
-      return {
+      return ensureMeterStateDefaults({
         ownPairingCode: code,
         nextId: 10,
         persons: [],
         relations: [],
         specialEvents: [],
         directMessages: [],
-        wichtelGroups: []
-      };
+        wichtelGroups: [],
+        metersEnabled: true,
+        meterReadings: [],
+        meterReminders: [],
+        meterConfigs: defaultMeterConfigs()
+      });
     }
 
     function saveState() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        addLog("⚠️ Speicherlimit im Browser erreicht! Bitte JSON-Backup exportieren oder alte Zählerfotos entfernen.");
+        alert("Speicherlimit im Browser erreicht. Bitte sichere deine Daten per Backup (.json) oder lösche ältere Zählerfotos.");
+      }
       renderAll();
     }
 
@@ -2506,10 +2626,14 @@
       const root = document.getElementById("app-root");
       const treeActive = state.treeEnabled !== false;
       const wichtelActive = state.wichtelEnabled !== false;
+      const metersActive = state.metersEnabled !== false;
       if (!treeActive && activeTab === "Stammbaum") {
         activeTab = "Übersicht";
       }
       if (!wichtelActive && activeTab === "🎄 Wichteln") {
+        activeTab = "Übersicht";
+      }
+      if (!metersActive && activeTab === "Zähler") {
         activeTab = "Übersicht";
       }
       const tabDefs = [
@@ -2521,11 +2645,12 @@
         { id: "Timer", icon: "⏳", label: "Timer" },
         { id: "Erinnerung", icon: "🔔", label: "Erinnerung" }
       );
+      if (metersActive) tabDefs.push({ id: "Zähler", icon: "⚡", label: "Zähler" });
       if (wichtelActive) tabDefs.push({ id: "🎄 Wichteln", icon: "🎄", label: "Wichteln" });
 
       let contentHtml = "";
 
-      if (state.persons.length === 0 && activeTab !== "🎄 Wichteln") {
+      if (state.persons.length === 0 && activeTab !== "🎄 Wichteln" && activeTab !== "Zähler") {
         contentHtml += `
           <div class="card" style="margin-bottom: 10px;">
             <div style="font-size:14px; font-weight:600; margin-bottom:6px;">Noch keine Kontakte vorhanden</div>
@@ -2547,6 +2672,8 @@
         contentHtml += renderTimerTab();
       } else if (activeTab === "Erinnerung") {
         contentHtml += renderEventsTab();
+      } else if (activeTab === "Zähler" && metersActive) {
+        contentHtml += renderMetersTab();
       } else if (activeTab === "🎄 Wichteln" && wichtelActive) {
         contentHtml += renderWichtelTab();
       } else {
@@ -2557,7 +2684,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.82</div>
+          <div class="app-title">Remember Me v1.0.83</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -4043,6 +4170,32 @@
         }
       }
 
+      if (!showPast && state.metersEnabled !== false && Array.isArray(state.meterReminders)) {
+        const q = (tabSearchQuery || "").trim().toLowerCase();
+        state.meterReminders.filter(r => r && r.enabled !== false).forEach(rem => {
+          const scopeLabel = meterLabelForScopeJs(rem.meterType);
+          if (q && !String(rem.title || "").toLowerCase().includes(q) &&
+              !String(rem.note || "").toLowerCase().includes(q) &&
+              !scopeLabel.toLowerCase().includes(q) &&
+              !"zähler".includes(q)) {
+            return;
+          }
+          const diff = meterDaysUntilReminderJs(rem, today);
+          items.push({
+            uniqueKey: `meter_rem_${rem.id}`,
+            person: { id: -1000 - Number(rem.id || 0), name: rem.title || "Zähler ablesen" },
+            meterReminder: rem,
+            kind: "METER",
+            daysUntil: Math.max(0, diff),
+            rawDaysUntil: diff,
+            priority: 1,
+            headline: `${meterIconForScopeJs(rem.meterType)} ${formatIsoToDdMmYyyy(rem.nextDateIso)} • ${formatMeterReminderRhythmJs(rem)}`,
+            subline: rem.note || "",
+            greetingOccasion: rem.title || "Zähler ablesen"
+          });
+        });
+      }
+
       if (showPast) {
         items.sort((a, b) => (b.daysUntil - a.daysUntil) || (a.priority - b.priority) || formatLastNameFirst(a.person.name).localeCompare(formatLastNameFirst(b.person.name), "de"));
       } else if (sortMode === "lastname") {
@@ -4131,6 +4284,36 @@
         : null;
 
       const listHtml = timelineItems.map((item) => {
+        if (item.kind === "METER" && item.meterReminder) {
+          const rem = item.meterReminder;
+          const rawDiff = typeof item.rawDaysUntil === "number" ? item.rawDaysUntil : meterDaysUntilReminderJs(rem);
+          const pillText = rawDiff < 0 ? `⚠️ Überf. (${-rawDiff}T)` : (rawDiff === 0 ? "🔔 Heute!" : (rawDiff === 1 ? "Morgen!" : `in ${rawDiff}T`));
+          const isUrgent = rawDiff <= 0;
+          const pillStyle = isUrgent
+            ? "background:rgba(245,158,11,0.22); color:#B45309; border:1px solid #F59E0B; font-weight:800;"
+            : (rawDiff <= 7 ? "background:rgba(59,130,246,0.14); color:var(--accent-steel); font-weight:700;" : "");
+          const targetScope = rem.meterType === "ALL" ? "STROM" : rem.meterType;
+          return `
+            <div class="card" style="padding:10px 12px; ${isUrgent ? 'border:1.6px solid #F59E0B;' : ''}">
+              <div class="person-header" style="align-items:center;">
+                <div style="width:42px; height:42px; border-radius:50%; background:rgba(245,158,11,0.16); display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0; cursor:pointer;" onclick="setTab('Zähler')">
+                  ${meterIconForScopeJs(rem.meterType)}
+                </div>
+                <div style="flex:1; min-width:0; cursor:pointer;" onclick="setTab('Zähler')">
+                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0;">
+                    <span style="font-size:15px; font-weight:700; color:var(--text-primary); word-break:break-word;">${escapeHtml(rem.title || "Zähler ablesen")}</span>
+                    <span class="countdown-pill ${isUrgent ? 'today' : (rawDiff <= 7 ? 'soon' : '')}" style="${pillStyle}">${escapeHtml(pillText)}</span>
+                  </div>
+                  <div class="person-sub" style="margin-top:2px; font-weight:600; color:${isUrgent ? 'var(--warn-amber)' : 'var(--text-secondary)'};">${escapeHtml(item.headline)}</div>
+                  ${item.subline ? `<div class="person-sub" style="margin-top:2px; color:var(--text-muted);">${escapeHtml(item.subline)}</div>` : ""}
+                </div>
+                <div class="btn-row">
+                  <button class="compact-btn primary" onclick="openMeterReadingModalForReminder(${Number(rem.id)}, '${escapeHtml(targetScope)}')">📸 Ablesen</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
         const person = item.person;
         const isFirstNext = firstUpcomingKey && item.uniqueKey === firstUpcomingKey;
         const fwdRels = getRelationsForPerson(person.id);
@@ -5502,13 +5685,40 @@
         if (contactSortMode === "lastname") return comparePersonsByLastName(a.person, b.person);
         return a.days - b.days;
       });
+      const meterRows = [];
+      if (state.metersEnabled !== false && Array.isArray(state.meterReminders)) {
+        const q = (tabSearchQuery || "").trim().toLowerCase();
+        state.meterReminders.filter(r => r && r.enabled !== false).forEach(rem => {
+          const scopeLabel = meterLabelForScopeJs(rem.meterType);
+          if (q && !String(rem.title || "").toLowerCase().includes(q) &&
+              !String(rem.note || "").toLowerCase().includes(q) &&
+              !scopeLabel.toLowerCase().includes(q) &&
+              !"zähler".includes(q)) {
+            return;
+          }
+          const rawDiff = meterDaysUntilReminderJs(rem, today);
+          meterRows.push({
+            days: Math.max(0, rawDiff),
+            rawDays: rawDiff,
+            isMeter: true,
+            rem,
+            title: `${meterIconForScopeJs(rem.meterType)} ${rem.title || "Zähler ablesen"}`,
+            sub: `${formatIsoToDdMmYyyy(rem.nextDateIso)} • ${formatMeterReminderRhythmJs(rem)}${rem.note ? ` • ${rem.note}` : ""}`,
+            badge: rawDiff < 0 ? `Überf. (${-rawDiff}T)` : (rawDiff === 0 ? "Heute!" : (rawDiff === 1 ? "Morgen" : `in ${rawDiff}T`))
+          });
+        });
+      }
       const searchCard = `
-        <div class="card" style="padding:8px 10px;">
+        <div class="card" style="padding:8px 10px; display:flex; flex-direction:column; gap:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <span style="font-size:12px; font-weight:700; color:var(--text-primary);">🔔 Erinnerungen (${rows.length + meterRows.length})</span>
+            ${state.metersEnabled !== false ? `<button class="compact-btn" onclick="setTab('Zähler'); openMeterReminderModal(null);">+ ⚡ Zähler</button>` : ""}
+          </div>
           ${renderContactSearchDropdownHtml({
             key: "tab_events",
             persons: visiblePersons,
             selectedPersonId: null,
-            placeholder: `🔎 Erinnerung / Kontakt suchen (${rows.length})...`,
+            placeholder: `🔎 Erinnerung / Kontakt suchen (${rows.length + meterRows.length})...`,
             onSelectPersonJs: (pid) => `openDetailModal(${pid})`,
             showInlineAlphabet: true,
             inModal: false,
@@ -5516,7 +5726,26 @@
           })}
         </div>
       `;
-      const listHtml = rows.map(r => {
+      const meterListHtml = meterRows.map(r => {
+        const isUrgent = r.rawDays <= 0;
+        const targetScope = r.rem.meterType === "ALL" ? "STROM" : r.rem.meterType;
+        return `
+        <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px; ${isUrgent ? 'border:1.6px solid #F59E0B;' : ''}">
+          <div style="width:40px; height:40px; border-radius:50%; background:rgba(245,158,11,0.16); display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0; cursor:pointer;" onclick="setTab('Zähler')">
+            ${meterIconForScopeJs(r.rem.meterType)}
+          </div>
+          <div style="flex:1; min-width:0; cursor:pointer;" onclick="setTab('Zähler')">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="person-name-link" style="font-size:14px;">${escapeHtml(r.rem.title || "Zähler ablesen")}</span>
+              <span class="countdown-pill ${isUrgent ? 'today' : (r.rawDays <= 7 ? 'soon' : '')}" style="${isUrgent ? 'background:rgba(245,158,11,0.22); color:#B45309; border:1px solid #F59E0B; font-weight:800;' : ''}">${escapeHtml(r.badge)}</span>
+            </div>
+            <div class="person-sub">${escapeHtml(r.sub)}</div>
+          </div>
+          <button class="compact-btn primary" onclick="openMeterReadingModalForReminder(${Number(r.rem.id)}, '${escapeHtml(targetScope)}')">📸 Ablesen</button>
+        </div>
+        `;
+      }).join("");
+      const listHtml = meterListHtml + rows.map(r => {
         const pillStyle = (r.isBirthday && r.days === 0)
           ? (r.isCongratulatedToday
             ? "background:rgba(22,163,74,0.16); color:#15803D; font-weight:800;"
@@ -6310,6 +6539,23 @@
         return;
       }
 
+      if (meterPhotoLightboxReadingId !== null) {
+        modalRoot.innerHTML = renderMeterPhotoLightboxModalHtml();
+        return;
+      }
+      if (meterReadingModalState !== null) {
+        modalRoot.innerHTML = renderMeterReadingModalHtml();
+        return;
+      }
+      if (meterReminderModalState !== null) {
+        modalRoot.innerHTML = renderMeterReminderModalHtml();
+        return;
+      }
+      if (meterConfigModalState !== null) {
+        modalRoot.innerHTML = renderMeterConfigModalHtml();
+        return;
+      }
+
       if (showAllTreeEdgesModal) {
         const visiblePersons = sortPersonsByLastName(state.persons.filter(p => !p.isHidden));
         const personMap = new Map(visiblePersons.map(p => [p.id, p]));
@@ -6630,6 +6876,7 @@
         if (currentTheme === "light") currentTheme = "warm";
         if (currentTheme === "dark") currentTheme = "cozy-dark";
         const wichtelActive = state.wichtelEnabled !== false;
+        const metersActive = state.metersEnabled !== false;
         const bdayPopupActive = state.birthdayPopupEnabled !== false;
         const bdayPopupTime = state.birthdayPopupTime || "08:30";
         const greetingsCount = getBirthdayGreetingsList().length;
@@ -6654,6 +6901,14 @@
                 <div class="btn-row">
                   <button class="compact-btn ${wichtelActive ? 'primary' : ''}" onclick="setWichtelEnabled(true)">Aktiviert</button>
                   <button class="compact-btn ${!wichtelActive ? 'primary' : ''}" onclick="setWichtelEnabled(false)">Deaktiviert</button>
+                </div>
+              </div>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border-slate);">
+                <span style="font-size:13px; font-weight:600; color:var(--text-primary);">⚡ Zählerstände</span>
+                <div class="btn-row">
+                  <button class="compact-btn ${metersActive ? 'primary' : ''}" onclick="setMetersEnabled(true)">Aktiviert</button>
+                  <button class="compact-btn ${!metersActive ? 'primary' : ''}" onclick="setMetersEnabled(false)">Deaktiviert</button>
                 </div>
               </div>
 
@@ -6716,7 +6971,7 @@
 
               <div style="display:flex; flex-direction:column; gap:6px; padding:6px 0;">
                 <span style="font-size:13px; font-weight:600; color:var(--text-primary);">💾 Vollständiges Backup & Restore (.json)</span>
-                <div style="font-size:11px; color:var(--text-secondary);">Sichert Kontakte, Stammbaum, Erinnerungen, Wichtelrunden & Wichtel-Historie.</div>
+                <div style="font-size:11px; color:var(--text-secondary);">Sichert Kontakte, Stammbaum, Erinnerungen, Zählerstände (inkl. Fotos), Wichtelrunden & Wichtel-Historie.</div>
                 <input id="opt-backup-email" class="field-input" placeholder="Empfänger-Mail (optional)" value="${escapeHtml(state.backupEmail || '')}" oninput="state.backupEmail=this.value" />
                 <div class="btn-row">
                   <button class="compact-btn primary" style="flex:1; text-align:center;" onclick="sendBackupViaEmail()">📧 Backup (.json)</button>
@@ -8088,6 +8343,26 @@
               meta: ddMm ? `${ev.title} (${ddMm})` : ev.title,
               reason: `${occ.isRecurring ? "🔁" : "🔔"} ${ev.title}${ddMm ? ` (${ddMm})` : ""}`,
               badge: occ.days === 0 ? "Heute" : (occ.days === 1 ? "Morgen" : `${occ.days}T`)
+            });
+          }
+        }
+      }
+      if (state.metersEnabled !== false && Array.isArray(state.meterReminders)) {
+        for (const rem of state.meterReminders) {
+          if (!rem || rem.enabled === false) continue;
+          const diff = meterDaysUntilReminderJs(rem, today);
+          if (diff <= 90) {
+            const dParts = String(rem.nextDateIso || "").split("-");
+            const ddMm = dParts.length === 3 ? `${dParts[2]}.${dParts[1]}.` : "";
+            list.push({
+              days: Math.max(0, diff),
+              prio: 1,
+              personId: -1,
+              icon: meterIconForScopeJs(rem.meterType),
+              name: rem.title || "Zähler ablesen",
+              meta: ddMm ? `Zähler (${ddMm})` : "Zähler",
+              reason: `Zähler ablesen: ${rem.title || ""}`,
+              badge: diff < 0 ? "Überf." : (diff === 0 ? "Heute" : (diff === 1 ? "Morgen" : `${diff}T`))
             });
           }
         }
@@ -10139,6 +10414,17 @@
           timerEntryModalState.startDate = formatted;
           renderModals();
         }
+        if (calendarPickerState.inputId === "mr-date" && meterReadingModalState) {
+          meterReadingModalState.dateIso = normalizeDateInputToIso(formatted);
+          renderModals();
+        }
+        if (calendarPickerState.inputId === "mrem-date" && meterReminderModalState) {
+          const iso = normalizeDateInputToIso(formatted);
+          meterReminderModalState.nextDateIso = iso;
+          const p = iso.split("-");
+          if (p.length === 3) meterReminderModalState.anchorDayOfMonth = Math.max(1, Math.min(31, parseInt(p[2], 10) || 1));
+          renderModals();
+        }
       }
       closeCalendarPicker();
     }
@@ -10222,18 +10508,1608 @@
       `;
     }
 
+    // =========================================================================
+    // ZÄHLERSTÄNDE: GAS, WASSER, STROM (DIAGRAMM, AUSWERTUNG, FOTO-OCR, ERINNERUNGEN)
+    // =========================================================================
+    const METER_TYPES = [
+      { id: "STROM", label: "Strom", icon: "⚡", defaultUnit: "kWh", color: "#F59E0B", gasKwhFactor: 10.5 },
+      { id: "GAS", label: "Gas", icon: "🔥", defaultUnit: "m³", color: "#EA580C", gasKwhFactor: 10.5 },
+      { id: "WASSER", label: "Wasser", icon: "💧", defaultUnit: "m³", color: "#0EA5E9", gasKwhFactor: 10.5 }
+    ];
+    const PRESET_METER_REMARKS = [
+      "Jahresablesung",
+      "An Versorger gemeldet",
+      "Zählerwechsel",
+      "Urlaub / Abwesend",
+      "Heizperiode",
+      "Hoher Verbrauch",
+      "Tarifwechsel",
+      "Geschätzt"
+    ];
+
+    let meterFilter = "ALL"; // ALL | STROM | GAS | WASSER
+    let meterTimeframe = "ALL"; // 6M | 1Y | ALL
+    let meterChartMode = "CONSUMPTION"; // CONSUMPTION | READING | DAILY
+    let meterSearchQuery = "";
+    let meterChartSelectedIdx = {}; // key -> idx
+
+    let meterReadingModalState = null;
+    let meterReminderModalState = null;
+    let meterConfigModalState = null;
+    let meterPhotoLightboxReadingId = null;
+    let tesseractScriptPromise = null;
+
+    function getMeterTypeMeta(id) {
+      const clean = String(id || "").trim().toUpperCase();
+      return METER_TYPES.find(t => t.id === clean) || METER_TYPES[0];
+    }
+
+    function meterIconForScopeJs(scope) {
+      const clean = String(scope || "").trim().toUpperCase();
+      if (clean === "STROM") return "⚡";
+      if (clean === "GAS") return "🔥";
+      if (clean === "WASSER") return "💧";
+      return "📊";
+    }
+
+    function meterLabelForScopeJs(scope) {
+      const clean = String(scope || "").trim().toUpperCase();
+      if (clean === "STROM") return "Strom";
+      if (clean === "GAS") return "Gas";
+      if (clean === "WASSER") return "Wasser";
+      return "Alle Zähler";
+    }
+
+    function getMeterConfig(id) {
+      ensureMeterStateDefaults(state);
+      const mt = getMeterTypeMeta(id);
+      const cfg = state.meterConfigs[mt.id] || {};
+      return {
+        meterType: mt.id,
+        customName: String(cfg.customName || ""),
+        meterNumber: String(cfg.meterNumber || ""),
+        unit: String(cfg.unit || mt.defaultUnit).trim() || mt.defaultUnit,
+        pricePerUnit: (typeof cfg.pricePerUnit === "number" && isFinite(cfg.pricePerUnit) && cfg.pricePerUnit >= 0) ? cfg.pricePerUnit : null,
+        gasKwhFactor: (typeof cfg.gasKwhFactor === "number" && isFinite(cfg.gasKwhFactor) && cfg.gasKwhFactor > 0) ? cfg.gasKwhFactor : 10.5,
+        generalNotes: String(cfg.generalNotes || "")
+      };
+    }
+
+    function getMeterDisplayName(id) {
+      const cfg = getMeterConfig(id);
+      return cfg.customName.trim() || getMeterTypeMeta(id).label;
+    }
+
+    function setMetersEnabled(enabled) {
+      state.metersEnabled = Boolean(enabled);
+      if (!state.metersEnabled && activeTab === "Zähler") activeTab = "Übersicht";
+      saveState();
+      addLog(state.metersEnabled ? "⚡ Zählerstände aktiviert." : "⚡ Zählerstände ausgeblendet.");
+    }
+
+    function parseGermanDecimalJs(raw) {
+      let cleaned = String(raw ?? "")
+        .trim()
+        .replace(/\u00A0/g, "")
+        .replace(/\s+/g, "")
+        .replace(/'/g, "")
+        .replace(/[^0-9.,-]/g, "");
+      if (!cleaned || cleaned === "-" || cleaned === "." || cleaned === ",") return null;
+      const lastDot = cleaned.lastIndexOf(".");
+      const lastComma = cleaned.lastIndexOf(",");
+      let normalized = cleaned;
+      if (lastDot >= 0 && lastComma >= 0) {
+        if (lastComma > lastDot) {
+          normalized = cleaned.replace(/\./g, "").replace(",", ".");
+        } else {
+          normalized = cleaned.replace(/,/g, "");
+        }
+      } else if (lastComma >= 0) {
+        const commaCount = (cleaned.match(/,/g) || []).length;
+        if (commaCount === 1) {
+          normalized = cleaned.replace(",", ".");
+        } else {
+          const idx = cleaned.lastIndexOf(",");
+          normalized = cleaned.slice(0, idx).replace(/,/g, "") + "." + cleaned.slice(idx + 1);
+        }
+      } else if (lastDot >= 0) {
+        const dotCount = (cleaned.match(/\./g) || []).length;
+        if (dotCount > 1) normalized = cleaned.replace(/\./g, "");
+      }
+      const num = Number(normalized);
+      return isFinite(num) ? num : null;
+    }
+
+    function formatMeterNumberDeJs(val, maxDecimals = 2) {
+      const n = Number(val);
+      if (!isFinite(n)) return "0";
+      const safe = Math.abs(n) < 1e-9 ? 0 : n;
+      return safe.toLocaleString("de-DE", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: Math.max(0, maxDecimals)
+      });
+    }
+
+    function formatCurrencyDeJs(val) {
+      const n = Number(val);
+      if (!isFinite(n)) return "0,00 €";
+      return (Math.abs(n) < 1e-9 ? 0 : n).toLocaleString("de-DE", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      }) + " €";
+    }
+
+    function formatInputNumberDeJs(val) {
+      const n = Number(val);
+      if (!isFinite(n)) return "";
+      const rounded = Math.round(n * 1000) / 1000;
+      if (Math.abs(rounded - Math.trunc(rounded)) < 1e-9) return String(Math.trunc(rounded));
+      return rounded.toFixed(3).replace(/0+$/, "").replace(/\.$/, "").replace(".", ",");
+    }
+
+    function allRemarksForMeterReadingJs(r) {
+      const out = [];
+      const add = (txt) => {
+        const clean = String(txt || "").trim();
+        if (clean && !out.some(x => x.toLowerCase() === clean.toLowerCase())) out.push(clean);
+      };
+      if (Array.isArray(r.remarks)) r.remarks.forEach(add);
+      else if (typeof r.remarksJson === "string" && r.remarksJson.trim()) {
+        try { const arr = JSON.parse(r.remarksJson); if (Array.isArray(arr)) arr.forEach(add); } catch (e) {}
+      }
+      if (r.note) add(r.note);
+      return out;
+    }
+
+    function readingHasResetFlagJs(r) {
+      if (!r) return false;
+      if (r.isMeterReset) return true;
+      return allRemarksForMeterReadingJs(r).some(x => x.toLowerCase() === "zählerwechsel");
+    }
+
+    function daysInMonthJs(year, month1To12) {
+      return new Date(Date.UTC(year, month1To12, 0)).getUTCDate();
+    }
+
+    function parseIsoUtcParts(iso) {
+      const parts = String(iso || "").trim().slice(0, 10).split("-").map(Number);
+      if (parts.length !== 3 || !parts.every(isFinite)) return null;
+      return { y: parts[0], m: parts[1], d: parts[2] };
+    }
+
+    function formatUtcDateIso(dateObj) {
+      const y = dateObj.getUTCFullYear();
+      const m = String(dateObj.getUTCMonth() + 1).padStart(2, "0");
+      const d = String(dateObj.getUTCDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function diffDaysIsoJs(fromIso, toIso) {
+      const a = parseIsoUtcParts(fromIso);
+      const b = parseIsoUtcParts(toIso);
+      if (!a || !b) return 0;
+      const msA = Date.UTC(a.y, a.m - 1, a.d);
+      const msB = Date.UTC(b.y, b.m - 1, b.d);
+      return Math.round((msB - msA) / 86400000);
+    }
+
+    function meterAddAnchoredIntervalJs(dateIso, anchorDay, count, unit) {
+      const p = parseIsoUtcParts(dateIso) || parseIsoUtcParts(todayIso());
+      const step = Math.max(1, parseInt(count, 10) || 1);
+      const safeAnchor = Math.max(1, Math.min(31, parseInt(anchorDay, 10) || p.d));
+      const u = String(unit || "MONTHS").toUpperCase();
+      if (u === "DAYS") {
+        const dt = new Date(Date.UTC(p.y, p.m - 1, p.d + step));
+        return formatUtcDateIso(dt);
+      }
+      if (u === "WEEKS") {
+        const dt = new Date(Date.UTC(p.y, p.m - 1, p.d + step * 7));
+        return formatUtcDateIso(dt);
+      }
+      if (u === "YEARS") {
+        const ny = p.y + step;
+        const nd = Math.min(safeAnchor, daysInMonthJs(ny, p.m));
+        return `${ny}-${String(p.m).padStart(2, "0")}-${String(nd).padStart(2, "0")}`;
+      }
+      // MONTHS
+      const totalMonths = (p.y * 12 + (p.m - 1)) + step;
+      const ny = Math.floor(totalMonths / 12);
+      const nm = (totalMonths % 12) + 1;
+      const nd = Math.min(safeAnchor, daysInMonthJs(ny, nm));
+      return `${ny}-${String(nm).padStart(2, "0")}-${String(nd).padStart(2, "0")}`;
+    }
+
+    function meterAdvanceReminderNextDateJs(reminder, afterIso = todayIso()) {
+      const start = reminder.nextDateIso || afterIso;
+      const sp = parseIsoUtcParts(start) || parseIsoUtcParts(afterIso);
+      const anchor = (reminder.anchorDayOfMonth >= 1 && reminder.anchorDayOfMonth <= 31) ? reminder.anchorDayOfMonth : sp.d;
+      let next = meterAddAnchoredIntervalJs(start, anchor, reminder.repeatCount || 1, reminder.repeatUnit || "MONTHS");
+      let guard = 0;
+      while (next <= afterIso && guard < 1000) {
+        next = meterAddAnchoredIntervalJs(next, anchor, reminder.repeatCount || 1, reminder.repeatUnit || "MONTHS");
+        guard++;
+      }
+      return next;
+    }
+
+    function meterDaysUntilReminderJs(reminder, today = todayIso()) {
+      return diffDaysIsoJs(today, reminder.nextDateIso || today);
+    }
+
+    function formatMeterReminderRhythmJs(reminder) {
+      if (!reminder || !reminder.isRecurring) return "📅 Einmalig";
+      const c = Math.max(1, parseInt(reminder.repeatCount, 10) || 1);
+      const u = String(reminder.repeatUnit || "MONTHS").toUpperCase();
+      if (u === "DAYS") return `🔁 Alle ${c === 1 ? "1 Tag" : `${c} Tage`}`;
+      if (u === "WEEKS") return `🔁 Alle ${c === 1 ? "1 Woche" : `${c} Wochen`}`;
+      if (u === "YEARS") return `🔁 Alle ${c === 1 ? "1 Jahr" : `${c} Jahre`}`;
+      return `🔁 Alle ${c === 1 ? "1 Monat" : `${c} Monate`}`;
+    }
+
+    function subtractMonthsIsoJs(iso, months) {
+      const p = parseIsoUtcParts(iso) || parseIsoUtcParts(todayIso());
+      const total = (p.y * 12 + (p.m - 1)) - months;
+      const ny = Math.floor(total / 12);
+      const nm = ((total % 12) + 12) % 12 + 1;
+      const nd = Math.min(p.d, daysInMonthJs(ny, nm));
+      return `${ny}-${String(nm).padStart(2, "0")}-${String(nd).padStart(2, "0")}`;
+    }
+
+    function computeMeterStatsJs(meterTypeId, timeframe = "ALL", today = todayIso()) {
+      ensureMeterStateDefaults(state);
+      const mt = getMeterTypeMeta(meterTypeId);
+      const cfg = getMeterConfig(mt.id);
+      const sortedAll = (state.meterReadings || [])
+        .filter(r => getMeterTypeMeta(r.meterType).id === mt.id && isFinite(Number(r.value)))
+        .slice()
+        .sort((a, b) => {
+          const dCmp = String(a.dateIso || "").localeCompare(String(b.dateIso || ""));
+          if (dCmp !== 0) return dCmp;
+          const tCmp = (Number(a.createdAtEpochMs) || 0) - (Number(b.createdAtEpochMs) || 0);
+          if (tCmp !== 0) return tCmp;
+          return (Number(a.id) || 0) - (Number(b.id) || 0);
+        });
+
+      const allPoints = [];
+      let prev = null;
+      const monthlyMap = new Map();
+
+      for (const r of sortedAll) {
+        const val = Number(r.value);
+        const isReset = readingHasResetFlagJs(r);
+        if (!prev || isReset) {
+          allPoints.push({ reading: r, delta: null, days: 0, dailyAvg: null, isReset, isAnomalyNegative: false });
+        } else {
+          const rawDays = diffDaysIsoJs(prev.dateIso, r.dateIso);
+          const delta = val - Number(prev.value);
+          if (delta < -1e-9) {
+            allPoints.push({ reading: r, delta, days: Math.max(0, rawDays), dailyAvg: null, isReset: false, isAnomalyNegative: true });
+          } else {
+            const safeDays = Math.max(1, rawDays);
+            const safeDelta = Math.max(0, delta);
+            const dailyAvg = safeDelta / safeDays;
+            allPoints.push({ reading: r, delta: safeDelta, days: Math.max(0, rawDays), dailyAvg, isReset: false, isAnomalyNegative: false });
+
+            if (safeDelta > 0 && parseIsoUtcParts(prev.dateIso) && parseIsoUtcParts(r.dateIso)) {
+              if (rawDays <= 0) {
+                const ym = String(r.dateIso).slice(0, 7);
+                monthlyMap.set(ym, (monthlyMap.get(ym) || 0) + safeDelta);
+              } else {
+                let cursorIso = prev.dateIso;
+                let guard = 0;
+                while (cursorIso < r.dateIso && guard < 240) {
+                  const cp = parseIsoUtcParts(cursorIso);
+                  const ym = `${cp.y}-${String(cp.m).padStart(2, "0")}`;
+                  const ny = cp.m === 12 ? cp.y + 1 : cp.y;
+                  const nm = cp.m === 12 ? 1 : cp.m + 1;
+                  const nextMonthStart = `${ny}-${String(nm).padStart(2, "0")}-01`;
+                  const segEnd = nextMonthStart < r.dateIso ? nextMonthStart : r.dateIso;
+                  const segDays = diffDaysIsoJs(cursorIso, segEnd);
+                  if (segDays > 0) {
+                    monthlyMap.set(ym, (monthlyMap.get(ym) || 0) + safeDelta * (segDays / rawDays));
+                  }
+                  cursorIso = segEnd;
+                  guard++;
+                }
+              }
+            }
+          }
+        }
+        prev = r;
+      }
+
+      const tf = String(timeframe || "ALL").toUpperCase();
+      const cutoffDate = tf === "6M" ? subtractMonthsIsoJs(today, 6) : (tf === "1Y" ? subtractMonthsIsoJs(today, 12) : null);
+      const filteredPoints = cutoffDate ? allPoints.filter(pt => !pt.reading.dateIso || pt.reading.dateIso >= cutoffDate) : allPoints;
+      const validPts = filteredPoints.filter(pt => pt.delta !== null && !pt.isReset && !pt.isAnomalyNegative);
+      const allValidPts = allPoints.filter(pt => pt.delta !== null && !pt.isReset && !pt.isAnomalyNegative);
+
+      const latest = sortedAll.length ? sortedAll[sortedAll.length - 1] : null;
+      const latestDeltaPt = allValidPts.length ? allValidPts[allValidPts.length - 1] : null;
+      const prevDeltaPt = allValidPts.length >= 2 ? allValidPts[allValidPts.length - 2] : null;
+      const trendPercent = (latestDeltaPt && prevDeltaPt && prevDeltaPt.dailyAvg > 1e-6)
+        ? ((latestDeltaPt.dailyAvg - prevDeltaPt.dailyAvg) / prevDeltaPt.dailyAvg) * 100
+        : null;
+
+      const totalConsumption = validPts.reduce((acc, pt) => acc + (pt.delta || 0), 0);
+      const totalDays = validPts.reduce((acc, pt) => acc + Math.max(1, pt.days), 0);
+      const avgPerDay = (validPts.length > 0 && totalDays > 0) ? (totalConsumption / totalDays) : null;
+      const avgPerMonth = avgPerDay !== null ? avgPerDay * 30.4375 : null;
+      const annualProjection = avgPerDay !== null ? avgPerDay * 365 : null;
+      const gasAnnualKwh = (mt.id === "GAS" && annualProjection !== null) ? annualProjection * cfg.gasKwhFactor : null;
+      const price = cfg.pricePerUnit;
+      const estMonthlyCost = (price !== null && avgPerMonth !== null) ? avgPerMonth * price : null;
+      const estAnnualCost = (price !== null && annualProjection !== null) ? annualProjection * price : null;
+      const minDelta = validPts.length ? Math.min(...validPts.map(p => p.delta)) : null;
+      const maxDelta = validPts.length ? Math.max(...validPts.map(p => p.delta)) : null;
+
+      const monthShort = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+      const cutoffYm = cutoffDate ? cutoffDate.slice(0, 7) : null;
+      const monthlyBuckets = Array.from(monthlyMap.entries())
+        .filter(([ym]) => !cutoffYm || ym >= cutoffYm)
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([ym, consumption]) => {
+          const [yy, mm] = ym.split("-");
+          return {
+            yearMonth: ym,
+            label: `${monthShort[(parseInt(mm, 10) || 1) - 1]} ${yy.slice(-2)}`,
+            consumption,
+            estimatedCost: price !== null ? consumption * price : null
+          };
+        });
+
+      return {
+        meterType: mt,
+        config: cfg,
+        readingCount: sortedAll.length,
+        latestReading: latest,
+        lastDelta: latestDeltaPt ? latestDeltaPt.delta : null,
+        lastDeltaDays: latestDeltaPt ? latestDeltaPt.days : null,
+        trendPercent,
+        totalConsumption,
+        avgPerDay,
+        avgPerMonth,
+        annualProjection,
+        gasAnnualKwh,
+        estMonthlyCost,
+        estAnnualCost,
+        minDelta,
+        maxDelta,
+        allPoints,
+        points: filteredPoints,
+        monthlyBuckets
+      };
+    }
+
+    function renderMeterSvgChartHtml(stats, mode, compact = false) {
+      const mt = stats.meterType;
+      const cfg = stats.config;
+      const accent = mt.color;
+      const unit = cfg.unit;
+      const W = 320;
+      const H = compact ? 132 : 168;
+      const selKey = `${mt.id}_${mode}`;
+
+      if (mode === "CONSUMPTION") {
+        const buckets = stats.monthlyBuckets;
+        if (!buckets.length) {
+          return `<div style="background:var(--bg-slate); border:1px solid var(--border-slate); border-radius:10px; padding:16px 10px; text-align:center; font-size:11.5px; color:var(--text-secondary);">
+            ${stats.readingCount === 0 ? `Noch keine ${escapeHtml(mt.label)}-Stände erfasst.` : "Mindestens 2 Stände für Monatsverbrauch nötig."}
+          </div>`;
+        }
+        const maxVal = Math.max(...buckets.map(b => b.consumption), 0.01) * 1.15;
+        let selIdx = meterChartSelectedIdx[selKey];
+        if (typeof selIdx !== "number" || selIdx < 0 || selIdx >= buckets.length) selIdx = buckets.length - 1;
+        const activeB = buckets[selIdx];
+
+        const pL = 40, pR = 10, pT = 12, pB = 26;
+        const plotW = W - pL - pR;
+        const plotH = H - pT - pB;
+        const slotW = plotW / buckets.length;
+        const barW = Math.max(8, Math.min(34, slotW * 0.62));
+        const lblStep = Math.max(1, Math.ceil(buckets.length / 5));
+
+        let gridSvg = "";
+        for (let i = 0; i <= 4; i++) {
+          const frac = i / 4;
+          const y = pT + plotH * (1 - frac);
+          const v = maxVal * frac;
+          gridSvg += `<line x1="${pL}" y1="${y.toFixed(1)}" x2="${W - pR}" y2="${y.toFixed(1)}" stroke="var(--border-slate)" stroke-width="1" ${i === 0 ? "" : 'stroke-dasharray="3,3"'} />`;
+          gridSvg += `<text x="${pL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="9">${escapeHtml(formatMeterNumberDeJs(v, maxVal >= 100 ? 0 : 1))}</text>`;
+        }
+        let barsSvg = "";
+        buckets.forEach((b, idx) => {
+          const ratio = Math.max(0, Math.min(1, b.consumption / maxVal));
+          const barH = Math.max(3, plotH * ratio);
+          const cx = pL + slotW * idx + slotW / 2;
+          const x = cx - barW / 2;
+          const y = pT + plotH - barH;
+          const isSel = idx === selIdx;
+          barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="${accent}" fill-opacity="${isSel ? '1' : '0.62'}" ${isSel ? 'stroke="var(--text-primary)" stroke-width="1.2"' : ''} style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${idx})" />`;
+          if (idx === 0 || idx === buckets.length - 1 || idx % lblStep === 0) {
+            barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--text-muted)" font-size="9">${escapeHtml(b.label)}</text>`;
+          }
+        });
+        return `
+          <div style="background:var(--bg-slate); border-radius:8px; padding:4px 8px; display:flex; justify-content:space-between; align-items:center; font-size:11px; margin-bottom:5px;">
+            <span style="color:var(--text-secondary); font-weight:600;">${escapeHtml(activeB.label)}</span>
+            <span style="color:${accent}; font-weight:700;">${escapeHtml(formatMeterNumberDeJs(activeB.consumption, 1))} ${escapeHtml(unit)}${activeB.estimatedCost !== null ? ` • ${escapeHtml(formatCurrencyDeJs(activeB.estimatedCost))}` : ""}</span>
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;">${gridSvg}${barsSvg}</svg>
+        `;
+      }
+
+      const pts = mode === "DAILY"
+        ? stats.points.filter(pt => pt.dailyAvg !== null && !pt.isReset && !pt.isAnomalyNegative)
+        : stats.points;
+      if (!pts.length) {
+        return `<div style="background:var(--bg-slate); border:1px solid var(--border-slate); border-radius:10px; padding:16px 10px; text-align:center; font-size:11.5px; color:var(--text-secondary);">
+          ${mode === "DAILY" ? "Mindestens 2 Stände für Tagesverbrauch nötig." : `Noch keine ${escapeHtml(mt.label)}-Stände im Zeitraum.`}
+        </div>`;
+      }
+
+      const vals = pts.map(pt => mode === "DAILY" ? pt.dailyAvg : Number(pt.reading.value));
+      const rawMin = Math.min(...vals);
+      const rawMax = Math.max(...vals);
+      const minVal = mode === "DAILY" ? 0 : Math.max(0, rawMin - Math.max(1, (rawMax - rawMin) * 0.12));
+      const maxVal = Math.abs(rawMax - minVal) < 1e-6 ? rawMax + 10 : rawMax + (rawMax - minVal) * 0.12;
+      const span = Math.max(1e-6, maxVal - minVal);
+
+      let selIdx = meterChartSelectedIdx[selKey];
+      if (typeof selIdx !== "number" || selIdx < 0 || selIdx >= pts.length) selIdx = pts.length - 1;
+      const activePt = pts[selIdx];
+      const activeRemarks = allRemarksForMeterReadingJs(activePt.reading);
+      const activeLabel = mode === "DAILY"
+        ? `${formatMeterNumberDeJs(activePt.dailyAvg, 2)} ${unit}/Tag`
+        : `${formatMeterNumberDeJs(activePt.reading.value)} ${unit}${activePt.isReset ? " (Wechsel)" : (activePt.delta !== null && !activePt.isAnomalyNegative ? ` (+${formatMeterNumberDeJs(activePt.delta, 1)})` : "")}`;
+
+      const pL = 46, pR = 12, pT = 14, pB = 26;
+      const plotW = W - pL - pR;
+      const plotH = H - pT - pB;
+      const lblStep = Math.max(1, Math.ceil(pts.length / 4));
+
+      let gridSvg = "";
+      for (let i = 0; i <= 4; i++) {
+        const frac = i / 4;
+        const y = pT + plotH * (1 - frac);
+        const v = minVal + span * frac;
+        gridSvg += `<line x1="${pL}" y1="${y.toFixed(1)}" x2="${W - pR}" y2="${y.toFixed(1)}" stroke="var(--border-slate)" stroke-width="1" ${i === 0 ? "" : 'stroke-dasharray="3,3"'} />`;
+        gridSvg += `<text x="${pL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="9">${escapeHtml(formatMeterNumberDeJs(v, span >= 50 ? 0 : 1))}</text>`;
+      }
+
+      const coords = pts.map((pt, idx) => {
+        const x = pts.length === 1 ? pL + plotW / 2 : pL + (idx / (pts.length - 1)) * plotW;
+        const v = mode === "DAILY" ? pt.dailyAvg : Number(pt.reading.value);
+        const norm = Math.max(0, Math.min(1, (v - minVal) / span));
+        const y = pT + plotH * (1 - norm);
+        return { x, y, pt, idx };
+      });
+      const gradId = `mgrad_${mt.id}_${mode}`;
+      let lineSvg = "";
+      if (coords.length >= 2) {
+        const dLine = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+        const dArea = `${dLine} L${coords[coords.length - 1].x.toFixed(1)},${(pT + plotH).toFixed(1)} L${coords[0].x.toFixed(1)},${(pT + plotH).toFixed(1)} Z`;
+        lineSvg += `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${accent}" stop-opacity="0.30"/><stop offset="100%" stop-color="${accent}" stop-opacity="0.02"/></linearGradient></defs>`;
+        lineSvg += `<path d="${dArea}" fill="url(#${gradId})" />`;
+        lineSvg += `<path d="${dLine}" fill="none" stroke="${accent}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />`;
+      }
+      let dotsSvg = "";
+      coords.forEach(c => {
+        const isSel = c.idx === selIdx;
+        const hasRem = allRemarksForMeterReadingJs(c.pt.reading).length > 0;
+        if (isSel) {
+          dotsSvg += `<line x1="${c.x.toFixed(1)}" y1="${pT}" x2="${c.x.toFixed(1)}" y2="${pT + plotH}" stroke="${accent}" stroke-opacity="0.5" stroke-dasharray="3,3" />`;
+        }
+        if (hasRem || c.pt.isReset) {
+          dotsSvg += `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isSel ? 7.5 : 5.8}" fill="none" stroke="#F59E0B" stroke-width="1.6" />`;
+        }
+        dotsSvg += `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isSel ? 4.8 : 3.4}" fill="${c.pt.isAnomalyNegative ? '#DC2626' : accent}" stroke="var(--card-slate)" stroke-width="1.4" style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${c.idx})" />`;
+        if (c.idx === 0 || c.idx === coords.length - 1 || c.idx % lblStep === 0) {
+          const dp = String(c.pt.reading.dateIso || "").split("-");
+          const sDate = dp.length === 3 ? `${dp[2]}.${dp[1]}.` : c.pt.reading.dateIso;
+          dotsSvg += `<text x="${c.x.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--text-muted)" font-size="9">${escapeHtml(sDate)}</text>`;
+        }
+      });
+
+      return `
+        <div style="background:var(--bg-slate); border-radius:8px; padding:5px 8px; margin-bottom:5px; font-size:11px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <span style="color:var(--text-secondary); font-weight:600;">${escapeHtml(formatIsoToDdMmYyyy(activePt.reading.dateIso))}${activePt.reading.timeHm ? ` ${escapeHtml(activePt.reading.timeHm)}` : ""}</span>
+            <span style="color:${accent}; font-weight:700;">${escapeHtml(activeLabel)}</span>
+          </div>
+          ${activeRemarks.length ? `<div style="font-size:10px; color:var(--text-muted); margin-top:2px;">📝 ${escapeHtml(activeRemarks.join(" • "))}</div>` : ""}
+        </div>
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;">${gridSvg}${lineSvg}${dotsSvg}</svg>
+      `;
+    }
+
+    function selectMeterChartPoint(selKey, idx) {
+      meterChartSelectedIdx[selKey] = idx;
+      renderPhoneApp();
+    }
+
+    function renderMetersTab() {
+      ensureMeterStateDefaults(state);
+      const statsByType = {};
+      METER_TYPES.forEach(mt => {
+        statsByType[mt.id] = computeMeterStatsJs(mt.id, meterTimeframe);
+      });
+      const fullDeltaById = new Map();
+      METER_TYPES.forEach(mt => {
+        const stAll = computeMeterStatsJs(mt.id, "ALL");
+        stAll.allPoints.forEach(pt => { if (pt.reading && pt.reading.id != null) fullDeltaById.set(pt.reading.id, pt); });
+      });
+
+      const headerHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+            <span style="font-size:15px; font-weight:800; color:var(--text-primary); white-space:nowrap;">⚡ Zählerstände</span>
+            ${infoHintBtn("meters_help", "Gas, Wasser & Strom", "Erfasse Stände manuell oder per Foto mit automatischer Texterkennung. Diagramme, Verbrauch, Jahresprognose und Erinnerungen aktualisieren sich sofort.")}
+          </div>
+          <div class="btn-row">
+            <button class="compact-btn primary" onclick="openMeterReadingModal(null)">+ Ablesen</button>
+            <button class="compact-btn" onclick="openMeterReminderModal(null)" title="Erinnerung anlegen">🔔</button>
+            <button class="compact-btn" onclick="openMeterConfigModal()" title="Tarife & Zählernummern">⚙</button>
+          </div>
+        </div>
+      `;
+
+      const kpiHtml = `
+        <div class="meter-kpi-grid">
+          ${METER_TYPES.map(mt => {
+            const st = statsByType[mt.id];
+            const isSel = meterFilter === mt.id;
+            return `
+              <div class="meter-kpi-card" style="${isSel ? `border:1.8px solid ${mt.color};` : ""}" onclick="meterFilter=(meterFilter==='${mt.id}'?'ALL':'${mt.id}'); renderPhoneApp();">
+                <div class="meter-kpi-bar" style="background:${mt.color};"></div>
+                <div style="font-size:10.5px; font-weight:700; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${mt.icon} ${escapeHtml(getMeterDisplayName(mt.id))}</div>
+                <div style="font-size:13.5px; font-weight:800; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${st.latestReading ? escapeHtml(formatMeterNumberDeJs(st.latestReading.value, 1)) : "–"}</div>
+                <div style="font-size:9.5px; font-weight:600; color:${st.avgPerMonth !== null ? mt.color : "var(--text-muted)"}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                  ${st.avgPerMonth !== null ? `Ø ${escapeHtml(formatMeterNumberDeJs(st.avgPerMonth, 0))} ${escapeHtml(st.config.unit)}/M` : escapeHtml(st.config.unit)}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+
+      const filtersHtml = `
+        <div class="meter-pill-row">
+          <button class="meter-pill ${meterFilter === 'ALL' ? 'active' : ''}" style="${meterFilter === 'ALL' ? 'border-color:var(--accent-steel); color:var(--accent-steel);' : ''}" onclick="meterFilter='ALL'; renderPhoneApp();">Alle</button>
+          ${METER_TYPES.map(mt => {
+            const act = meterFilter === mt.id;
+            return `<button class="meter-pill ${act ? 'active' : ''}" style="${act ? `border-color:${mt.color}; color:${mt.color};` : ''}" onclick="meterFilter='${mt.id}'; renderPhoneApp();">${mt.icon} ${mt.label}</button>`;
+          }).join("")}
+          <span style="width:4px; flex-shrink:0;"></span>
+          ${[["6M", "6M"], ["1Y", "1J"], ["ALL", "Alles"]].map(([id, lbl]) => {
+            const act = meterTimeframe === id;
+            return `<button class="meter-pill ${act ? 'active' : ''}" style="${act ? 'border-color:var(--accent-steel); color:var(--accent-steel);' : ''}" onclick="meterTimeframe='${id}'; renderPhoneApp();">${lbl}</button>`;
+          }).join("")}
+        </div>
+      `;
+
+      const visibleReminders = (state.meterReminders || [])
+        .filter(r => meterFilter === "ALL" || r.meterType === "ALL" || r.meterType === meterFilter)
+        .slice()
+        .sort((a, b) => ((a.enabled === false) - (b.enabled === false)) || String(a.nextDateIso || "").localeCompare(String(b.nextDateIso || "")));
+
+      const remindersHtml = `
+        <div class="card" style="padding:10px; display:flex; flex-direction:column; gap:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:12.5px; font-weight:700; color:var(--text-primary);">🔔 Ablese-Erinnerungen (${visibleReminders.length})</span>
+            <button class="compact-btn" style="padding:4px 8px; font-size:11px;" onclick="openMeterReminderModal(null)">+ Erinnerung</button>
+          </div>
+          ${visibleReminders.length === 0 ? `<div style="font-size:11px; color:var(--text-secondary);">Keine Erinnerung angelegt – tippe auf „+ Erinnerung“, um wiederkehrend an das Ablesen erinnert zu werden.</div>` :
+            visibleReminders.map(rem => {
+              const days = meterDaysUntilReminderJs(rem);
+              const enabled = rem.enabled !== false;
+              const badgeTxt = !enabled ? "Pausiert" : (days < 0 ? `Überfällig (${-days}T)` : (days === 0 ? "Heute!" : (days === 1 ? "Morgen" : `in ${days}T`)));
+              const badgeColor = !enabled ? "var(--text-muted)" : (days <= 0 ? "#DC2626" : (days <= 7 ? "#D97706" : "var(--accent-steel)"));
+              const targetScope = rem.meterType === "ALL" ? "STROM" : rem.meterType;
+              return `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; background:var(--bg-slate); border:1px solid ${(enabled && days <= 0) ? '#F59E0B' : 'var(--border-slate)'}; border-radius:9px; padding:7px 8px;">
+                  <div style="flex:1; min-width:0; cursor:pointer;" onclick="openMeterReminderModal(${Number(rem.id)})">
+                    <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                      <span style="font-size:12px; font-weight:700; color:${enabled ? 'var(--text-primary)' : 'var(--text-muted)'};">${meterIconForScopeJs(rem.meterType)} ${escapeHtml(rem.title)}</span>
+                      <span style="font-size:9.5px; font-weight:700; color:${badgeColor}; background:rgba(148,163,184,0.14); padding:1px 5px; border-radius:5px;">${escapeHtml(badgeTxt)}</span>
+                    </div>
+                    <div style="font-size:10px; color:var(--text-secondary); margin-top:1px;">${escapeHtml(formatIsoToDdMmYyyy(rem.nextDateIso))} • ${escapeHtml(rem.timeHm || "09:00")} • ${escapeHtml(formatMeterReminderRhythmJs(rem))}</div>
+                    ${rem.note ? `<div style="font-size:10px; color:var(--text-muted);">${escapeHtml(rem.note)}</div>` : ""}
+                  </div>
+                  <div class="btn-row">
+                    <button class="compact-btn" style="padding:4px 7px;" onclick="openMeterReadingModalForReminder(${Number(rem.id)}, '${escapeHtml(targetScope)}')" title="Jetzt ablesen">📸</button>
+                    ${(rem.isRecurring && enabled && days <= 0) ? `<button class="compact-btn" style="padding:4px 7px;" onclick="advanceMeterReminderQuick(${Number(rem.id)})" title="Auf nächsten Termin verschieben">⏭</button>` : ""}
+                    <button class="compact-btn" style="padding:4px 7px;" onclick="openMeterReminderModal(${Number(rem.id)})" title="Bearbeiten">✏️</button>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+        </div>
+      `;
+
+      const monthlyCosts = METER_TYPES.map(mt => statsByType[mt.id].estMonthlyCost).filter(v => v !== null);
+      const annualCosts = METER_TYPES.map(mt => statsByType[mt.id].estAnnualCost).filter(v => v !== null);
+      const chartBodyHtml = meterFilter === "ALL" ? `
+        ${(monthlyCosts.length && annualCosts.length) ? `
+          <div class="meter-stat-grid" style="margin-bottom:8px;">
+            <div class="meter-stat-tile">
+              <span style="font-size:10px; color:var(--text-muted);">Geschätzte Kosten / Monat</span>
+              <span style="font-size:13px; font-weight:800; color:var(--accent-steel);">${escapeHtml(formatCurrencyDeJs(monthlyCosts.reduce((a, b) => a + b, 0)))}</span>
+              <span style="font-size:9.5px; color:var(--text-secondary);">Alle Zähler mit Tarif</span>
+            </div>
+            <div class="meter-stat-tile">
+              <span style="font-size:10px; color:var(--text-muted);">Jahresprognose gesamt</span>
+              <span style="font-size:13px; font-weight:800; color:var(--text-primary);">${escapeHtml(formatCurrencyDeJs(annualCosts.reduce((a, b) => a + b, 0)))}</span>
+              <span style="font-size:9.5px; color:var(--text-secondary);">Hochgerechnet auf 365T</span>
+            </div>
+          </div>
+        ` : ""}
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          ${METER_TYPES.map(mt => {
+            const st = statsByType[mt.id];
+            return `
+              <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                  <span style="font-size:12px; font-weight:700; color:${mt.color};">${mt.icon} ${escapeHtml(getMeterDisplayName(mt.id))} (${st.readingCount})</span>
+                  ${st.annualProjection !== null ? `<span style="font-size:10px; color:var(--text-secondary);">≈ ${escapeHtml(formatMeterNumberDeJs(st.annualProjection, 0))} ${escapeHtml(st.config.unit)}/J.${st.estAnnualCost !== null ? ` • ${escapeHtml(formatCurrencyDeJs(st.estAnnualCost))}` : ""}</span>` : ""}
+                </div>
+                ${renderMeterSvgChartHtml(st, meterChartMode, true)}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      ` : (() => {
+        const st = statsByType[meterFilter];
+        const mt = st.meterType;
+        const unit = st.config.unit;
+        const trendStr = st.trendPercent !== null
+          ? `${st.trendPercent >= 0 ? "▲ +" : "▼ "}${formatMeterNumberDeJs(st.trendPercent, 1)} %`
+          : (st.lastDeltaDays !== null ? `über ${st.lastDeltaDays} Tage` : "");
+        const projSub = (mt.id === "GAS" && st.gasAnnualKwh !== null)
+          ? `≈ ${formatMeterNumberDeJs(st.gasAnnualKwh, 0)} kWh/J. (Faktor ${formatMeterNumberDeJs(st.config.gasKwhFactor, 1)})`
+          : "Hochrechnung auf 365T";
+        return `
+          ${renderMeterSvgChartHtml(st, meterChartMode, false)}
+          <div class="meter-stat-grid" style="margin-top:8px;">
+            <div class="meter-stat-tile">
+              <span style="font-size:10px; color:var(--text-muted);">Letzter Verbrauch</span>
+              <span style="font-size:13px; font-weight:800; color:${mt.color};">${st.lastDelta !== null ? `${escapeHtml(formatMeterNumberDeJs(st.lastDelta, 1))} ${escapeHtml(unit)}` : "–"}</span>
+              ${trendStr ? `<span style="font-size:9.5px; color:var(--text-secondary);">${escapeHtml(trendStr)}</span>` : ""}
+            </div>
+            <div class="meter-stat-tile">
+              <span style="font-size:10px; color:var(--text-muted);">Ø Tag / Monat</span>
+              <span style="font-size:13px; font-weight:800; color:var(--text-primary);">${st.avgPerMonth !== null ? `${escapeHtml(formatMeterNumberDeJs(st.avgPerMonth, 1))} ${escapeHtml(unit)}/M` : "–"}</span>
+              ${st.avgPerDay !== null ? `<span style="font-size:9.5px; color:var(--text-secondary);">Ø ${escapeHtml(formatMeterNumberDeJs(st.avgPerDay, 2))} ${escapeHtml(unit)}/Tag</span>` : ""}
+            </div>
+            <div class="meter-stat-tile">
+              <span style="font-size:10px; color:var(--text-muted);">Jahresprognose</span>
+              <span style="font-size:13px; font-weight:800; color:var(--text-primary);">${st.annualProjection !== null ? `${escapeHtml(formatMeterNumberDeJs(st.annualProjection, 0))} ${escapeHtml(unit)}` : "–"}</span>
+              <span style="font-size:9.5px; color:var(--text-secondary);">${escapeHtml(projSub)}</span>
+            </div>
+            <div class="meter-stat-tile">
+              <span style="font-size:10px; color:var(--text-muted);">${st.estMonthlyCost !== null ? "Geschätzte Kosten" : "Gesamt (Zeitraum)"}</span>
+              <span style="font-size:13px; font-weight:800; color:${st.estMonthlyCost !== null ? mt.color : "var(--text-primary)"};">${st.estMonthlyCost !== null ? `${escapeHtml(formatCurrencyDeJs(st.estMonthlyCost))} / M` : `${escapeHtml(formatMeterNumberDeJs(st.totalConsumption, 1))} ${escapeHtml(unit)}`}</span>
+              <span style="font-size:9.5px; color:var(--text-secondary);">${st.estAnnualCost !== null ? `≈ ${escapeHtml(formatCurrencyDeJs(st.estAnnualCost))} / Jahr` : (st.minDelta !== null && st.maxDelta !== null ? `Min ${escapeHtml(formatMeterNumberDeJs(st.minDelta, 1))} • Max ${escapeHtml(formatMeterNumberDeJs(st.maxDelta, 1))}` : `${st.readingCount} Stände`)}</span>
+            </div>
+          </div>
+          ${(st.config.meterNumber || st.config.generalNotes) ? `<div style="font-size:10.5px; color:var(--text-muted); margin-top:6px;">${escapeHtml([st.config.meterNumber ? `Zählernr.: ${st.config.meterNumber}` : "", st.config.generalNotes].filter(Boolean).join(" • "))}</div>` : ""}
+        `;
+      })();
+
+      const chartCardHtml = `
+        <div class="card" style="padding:11px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+            <span style="font-size:13px; font-weight:700; color:var(--text-primary);">📊 Diagramm & Auswertung</span>
+            <div style="display:flex; gap:4px;">
+              ${[["CONSUMPTION", "Verbrauch"], ["READING", "Stand"], ["DAILY", "Ø/Tag"]].map(([id, lbl]) => {
+                const act = meterChartMode === id;
+                return `<button class="meter-pill ${act ? 'active' : ''}" style="${act ? 'border-color:var(--accent-steel); color:var(--accent-steel);' : ''}" onclick="meterChartMode='${id}'; renderPhoneApp();">${lbl}</button>`;
+              }).join("")}
+            </div>
+          </div>
+          ${chartBodyHtml}
+        </div>
+      `;
+
+      const q = (meterSearchQuery || "").trim().toLowerCase();
+      const filteredReadings = (state.meterReadings || [])
+        .filter(r => {
+          if (meterFilter !== "ALL" && getMeterTypeMeta(r.meterType).id !== meterFilter) return false;
+          if (!q) return true;
+          const mt = getMeterTypeMeta(r.meterType);
+          const rems = allRemarksForMeterReadingJs(r).join(" ").toLowerCase();
+          return mt.label.toLowerCase().includes(q) ||
+            formatIsoToDdMmYyyy(r.dateIso).includes(q) ||
+            String(r.dateIso || "").includes(q) ||
+            formatMeterNumberDeJs(r.value).includes(q) ||
+            formatInputNumberDeJs(r.value).includes(q) ||
+            rems.includes(q);
+        })
+        .slice()
+        .sort((a, b) => String(b.dateIso || "").localeCompare(String(a.dateIso || "")) || (Number(b.createdAtEpochMs) || 0) - (Number(a.createdAtEpochMs) || 0) || (Number(b.id) || 0) - (Number(a.id) || 0));
+
+      const historyHtml = `
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          <div style="font-size:13px; font-weight:700; color:var(--text-primary);">📋 Verlauf & Bemerkungen (${filteredReadings.length})</div>
+          <input class="field-input" placeholder="🔎 Bemerkung, Datum oder Stand suchen..." value="${escapeHtml(meterSearchQuery)}" oninput="meterSearchQuery=this.value; renderPhoneApp();" />
+          ${filteredReadings.length === 0 ? `<div class="card" style="font-size:12px; color:var(--text-secondary); text-align:center;">${(state.meterReadings || []).length === 0 ? 'Noch keine Zählerstände gespeichert. Tippe oben auf „+ Ablesen“.' : 'Keine Einträge für diesen Filter.'}</div>` :
+            filteredReadings.map(r => {
+              const mt = getMeterTypeMeta(r.meterType);
+              const cfg = getMeterConfig(mt.id);
+              const pt = fullDeltaById.get(r.id);
+              const remarks = allRemarksForMeterReadingJs(r);
+              const photoSrc = r.photoDataUrl || (r.photoBase64 ? (r.photoBase64.startsWith("data:") ? r.photoBase64 : `data:image/jpeg;base64,${r.photoBase64}`) : "");
+              const deltaTxt = pt && pt.isReset ? "🔄 Zählerwechsel"
+                : (pt && pt.isAnomalyNegative ? "⚠️ Kleiner als vorher"
+                  : (pt && pt.delta !== null ? `+${formatMeterNumberDeJs(pt.delta, 1)} ${cfg.unit}${pt.dailyAvg !== null ? ` • ${formatMeterNumberDeJs(pt.dailyAvg, 2)}/T` : ""}` : "Startwert"));
+              return `
+                <div class="card" style="padding:10px; display:flex; flex-direction:column; gap:6px;">
+                  <div style="display:flex; align-items:center; gap:9px;">
+                    ${photoSrc
+                      ? `<img src="${photoSrc}" class="meter-photo-thumb" style="border:1px solid ${mt.color};" onclick="meterPhotoLightboxReadingId=${Number(r.id)}; renderModals();" alt="Zählerfoto" />`
+                      : `<div style="width:42px; height:42px; border-radius:10px; background:rgba(148,163,184,0.16); display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">${mt.icon}</div>`}
+                    <div style="flex:1; min-width:0; cursor:pointer;" onclick="openMeterReadingModal(${Number(r.id)})">
+                      <div style="display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;">
+                        <span style="font-size:14.5px; font-weight:800; color:var(--text-primary);">${escapeHtml(formatMeterNumberDeJs(r.value, 2))} ${escapeHtml(cfg.unit)}</span>
+                        <span style="font-size:10.5px; font-weight:700; color:${mt.color};">${escapeHtml(getMeterDisplayName(mt.id))}</span>
+                      </div>
+                      <div style="font-size:11px; color:${pt && pt.isAnomalyNegative ? '#DC2626' : 'var(--text-secondary)'}; margin-top:1px;">
+                        ${escapeHtml(formatIsoToDdMmYyyy(r.dateIso))}${r.timeHm ? ` ${escapeHtml(r.timeHm)}` : ""} • ${escapeHtml(deltaTxt)}
+                      </div>
+                    </div>
+                    <div class="btn-row">
+                      <button class="compact-btn" style="padding:4px 7px;" onclick="openMeterReadingModal(${Number(r.id)})">✏️</button>
+                      <button class="compact-btn danger" style="padding:4px 7px;" onclick="confirmDeleteMeterReading(${Number(r.id)})">🗑️</button>
+                    </div>
+                  </div>
+                  ${remarks.length ? `<div style="display:flex; gap:5px; flex-wrap:wrap;">${remarks.map(txt => `<span class="meter-remark-chip">📝 ${escapeHtml(txt)}</span>`).join("")}</div>` : ""}
+                </div>
+              `;
+            }).join("")}
+        </div>
+      `;
+
+      return headerHtml + kpiHtml + filtersHtml + remindersHtml + chartCardHtml + historyHtml;
+    }
+
+    function openMeterReadingModal(readingId, defaultScope = null, linkedReminderId = null) {
+      ensureMeterStateDefaults(state);
+      if (readingId !== null && readingId !== undefined) {
+        const existing = (state.meterReadings || []).find(r => r.id === readingId);
+        if (!existing) return;
+        const photoSrc = existing.photoDataUrl || (existing.photoBase64 ? (existing.photoBase64.startsWith("data:") ? existing.photoBase64 : `data:image/jpeg;base64,${existing.photoBase64}`) : "");
+        meterReadingModalState = {
+          id: existing.id,
+          meterType: getMeterTypeMeta(existing.meterType).id,
+          valueText: formatInputNumberDeJs(existing.value),
+          dateIso: existing.dateIso || todayIso(),
+          timeHm: existing.timeHm || new Date().toTimeString().slice(0, 5),
+          isMeterReset: Boolean(existing.isMeterReset),
+          remarks: allRemarksForMeterReadingJs(existing),
+          customRemarkInput: "",
+          photoDataUrl: photoSrc,
+          ocrRawText: existing.ocrRawText || "",
+          ocrStatus: "",
+          ocrCandidates: [],
+          isRunningOcr: false,
+          showRawOcr: false,
+          linkedReminderId: null,
+          advanceReminder: false,
+          errorMsg: ""
+        };
+      } else {
+        const scope = defaultScope ? getMeterTypeMeta(defaultScope).id : (meterFilter === "ALL" ? "STROM" : meterFilter);
+        const autoRem = linkedReminderId !== null
+          ? (state.meterReminders || []).find(r => r.id === linkedReminderId)
+          : (state.meterReminders || []).find(r => r.enabled !== false && (r.meterType === "ALL" || r.meterType === scope) && meterDaysUntilReminderJs(r) <= (Number(r.leadDays) || 0));
+        meterReadingModalState = {
+          id: null,
+          meterType: scope,
+          valueText: "",
+          dateIso: todayIso(),
+          timeHm: new Date().toTimeString().slice(0, 5),
+          isMeterReset: false,
+          remarks: [],
+          customRemarkInput: "",
+          photoDataUrl: "",
+          ocrRawText: "",
+          ocrStatus: "",
+          ocrCandidates: [],
+          isRunningOcr: false,
+          showRawOcr: false,
+          linkedReminderId: autoRem ? autoRem.id : null,
+          advanceReminder: Boolean(autoRem),
+          errorMsg: ""
+        };
+      }
+      renderModals();
+    }
+
+    function openMeterReadingModalForReminder(reminderId, scope) {
+      activeTab = "Zähler";
+      renderPhoneApp();
+      openMeterReadingModal(null, scope, reminderId);
+    }
+
+    function getPreviousMeterReadingForModal(ms) {
+      return (state.meterReadings || [])
+        .filter(r => r.id !== ms.id && getMeterTypeMeta(r.meterType).id === ms.meterType && String(r.dateIso || "") <= String(ms.dateIso || todayIso()))
+        .slice()
+        .sort((a, b) => String(a.dateIso || "").localeCompare(String(b.dateIso || "")) || (Number(a.createdAtEpochMs) || 0) - (Number(b.createdAtEpochMs) || 0))
+        .pop() || null;
+    }
+
+    function toggleMeterPresetRemark(preset) {
+      if (!meterReadingModalState) return;
+      const idx = meterReadingModalState.remarks.findIndex(x => x.toLowerCase() === preset.toLowerCase());
+      if (idx >= 0) {
+        meterReadingModalState.remarks.splice(idx, 1);
+      } else {
+        meterReadingModalState.remarks.push(preset);
+        if (preset === "Zählerwechsel") meterReadingModalState.isMeterReset = true;
+      }
+      renderModals();
+    }
+
+    function addCustomMeterRemark() {
+      if (!meterReadingModalState) return;
+      const inp = document.getElementById("mr-custom-remark");
+      const val = (inp ? inp.value : meterReadingModalState.customRemarkInput || "").trim();
+      if (val && !meterReadingModalState.remarks.some(x => x.toLowerCase() === val.toLowerCase())) {
+        meterReadingModalState.remarks.push(val);
+      }
+      meterReadingModalState.customRemarkInput = "";
+      renderModals();
+    }
+
+    function removeMeterRemark(idx) {
+      if (!meterReadingModalState) return;
+      meterReadingModalState.remarks.splice(idx, 1);
+      renderModals();
+    }
+
+    function parseMeterOcrTextJs(rawText, meterTypeId, previousValue, meterNumber = "") {
+      const mt = getMeterTypeMeta(meterTypeId);
+      const rawLines = String(rawText || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      if (!rawLines.length) return [];
+      const meterNumDigits = String(meterNumber || "").replace(/\D+/g, "");
+      const scored = new Map();
+
+      const addCand = (val, score, reasons) => {
+        if (!isFinite(val) || val < 0 || val > 999999999) return;
+        const key = Math.round(val * 1000);
+        const reasonText = [...new Set(reasons)].slice(0, 2).join(" • ") || "Erkannt";
+        const ex = scored.get(key);
+        if (!ex || score > ex.score) {
+          scored.set(key, { value: val, formatted: formatInputNumberDeJs(val), score, reason: reasonText });
+        }
+      };
+
+      const obisPrimaryRe = /\b1[.,]8[.,]0\b/;
+      const obisSecRe = /\b(?:1[.,]8[.,][12]|2[.,]8[.,]0)\b/;
+      const obisAnyRe = /\b[012][.,][0-9][.,][0-9]\b/g;
+      const spacedDigitsRe = /(?<!\d)(?:\d\s+){3,}\d(?!\d)/g;
+      const negUnitRe = /(?:\b(?:v|a|hz|w|imp|bar|mbar|q3|g4|g6|g10|nr|din|ce|ip|mid|bj|baujahr|typ|sn|no)\b|°c|imp\/kwh|u\/kwh)/i;
+      const tokRe = /[0-9OoIl|SB][0-9OoIl|SB.,' ]{1,16}/g;
+
+      rawLines.forEach((rawLine, idx) => {
+        const prevLine = idx > 0 ? rawLines[idx - 1] : "";
+        const collapsed = rawLine.replace(spacedDigitsRe, m => m.replace(/\s+/g, ""));
+        const hasObisP = obisPrimaryRe.test(rawLine) || obisPrimaryRe.test(prevLine);
+        const hasObisS = obisSecRe.test(rawLine);
+        const hasKwh = /\bkwh\b/i.test(rawLine);
+        const hasVol = /m[³3'"]/i.test(rawLine);
+        const withoutObis = collapsed.replace(obisAnyRe, "   ");
+
+        let m;
+        tokRe.lastIndex = 0;
+        while ((m = tokRe.exec(withoutObis)) !== null) {
+          const rawTok = m[0].trim().replace(/^[.,']+|[.,']+$/g, "");
+          if (!rawTok) continue;
+          const digitCnt = (rawTok.match(/\d/g) || []).length;
+          const alphaCnt = (rawTok.match(/[A-Za-z]/g) || []).length;
+          if (digitCnt < 2 || alphaCnt > 2 || alphaCnt >= digitCnt) continue;
+
+          let modified = false;
+          const fixedTok = rawTok.replace(/[OoIl|SB]/g, ch => {
+            modified = true;
+            if (ch === "O" || ch === "o") return "0";
+            if (ch === "S") return "5";
+            if (ch === "B") return "8";
+            return "1";
+          });
+          if (/^[012][.,][0-9][.,][0-9]$/.test(fixedTok.replace(/\s+/g, ""))) continue;
+
+          const parsedVal = parseGermanDecimalJs(fixedTok);
+          if (parsedVal === null) continue;
+          const compact = fixedTok.replace(/\s+/g, "");
+          const intRaw = compact.split(",")[0];
+          const intDigits = ((intRaw.match(/\./g) || []).length > 1 ? intRaw.replace(/\./g, "") : intRaw.split(".")[0]).replace(/\D+/g, "");
+          const allDigits = fixedTok.replace(/\D+/g, "");
+          if (intDigits.length > 9 || allDigits.length < 2) continue;
+
+          const hasExplicitDec = fixedTok.includes(",") || (fixedTok.includes(".") && (fixedTok.match(/\./g) || []).length === 1 && fixedTok.split(".")[1].length >= 1 && fixedTok.split(".")[1].length <= 3);
+          let score = 25 + (modified ? -6 : 8);
+          const reasons = [];
+          if (mt.id === "STROM") {
+            if (hasObisP) { score += 80; reasons.push("OBIS 1.8.0"); }
+            else if (hasObisS) { score += 45; reasons.push("OBIS"); }
+            if (hasKwh) { score += 40; reasons.push("kWh"); }
+          } else if (hasVol) {
+            score += 40; reasons.push("m³");
+          }
+          if (intDigits.length >= 4 && intDigits.length <= 7) score += 15;
+          else if (intDigits.length <= 2 && !hasExplicitDec) score -= 25;
+
+          const ctx = withoutObis.slice(Math.max(0, m.index - 14), Math.min(withoutObis.length, m.index + m[0].length + 14));
+          if (negUnitRe.test(ctx)) score -= 55;
+          if (meterNumDigits.length >= 5 && (allDigits === meterNumDigits || (allDigits.length >= 6 && meterNumDigits.includes(allDigits)) || (meterNumDigits.length >= 6 && allDigits.includes(meterNumDigits)))) {
+            score -= 120;
+          }
+          const isYear = !hasExplicitDec && intDigits.length === 4 && parsedVal >= 1990 && parsedVal <= 2035 &&
+            (previousValue === null || parsedVal < previousValue * 0.8 || parsedVal > previousValue + 5000);
+          if (isYear) score -= 45;
+
+          if (previousValue !== null && isFinite(previousValue) && previousValue >= 0) {
+            const maxJump = Math.max(5000, previousValue * 0.6);
+            if (parsedVal >= previousValue && parsedVal <= previousValue + maxJump) {
+              score += 50; reasons.push("Plausibel");
+              if (parsedVal <= previousValue + 2000) score += 25;
+            } else if (parsedVal < previousValue && Math.abs(parsedVal - previousValue) > 0.01) {
+              score -= 20;
+            }
+          }
+
+          addCand(parsedVal, score, reasons);
+
+          if (!hasExplicitDec && previousValue !== null && previousValue >= 10 && intDigits.length >= 5 && intDigits.length <= 8) {
+            const maxJump = Math.max(5000, previousValue * 0.6);
+            for (const div of [10, 100]) {
+              const shifted = parsedVal / div;
+              if (shifted >= previousValue && shifted <= previousValue + maxJump) {
+                addCand(shifted, 25 + (shifted <= previousValue + 2000 ? 80 : 58), ["Nachkomma korrigiert", "Plausibel"]);
+              }
+            }
+          }
+        }
+      });
+
+      return Array.from(scored.values())
+        .filter(c => c.score >= 5)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 5);
+    }
+
+    function loadTesseractScriptLazy() {
+      if (window.Tesseract && typeof window.Tesseract.recognize === "function") {
+        return Promise.resolve(window.Tesseract);
+      }
+      if (tesseractScriptPromise) return tesseractScriptPromise;
+      tesseractScriptPromise = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+        s.async = true;
+        s.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("Tesseract nicht geladen"));
+        s.onerror = () => { tesseractScriptPromise = null; reject(new Error("Offline oder CDN nicht erreichbar")); };
+        document.head.appendChild(s);
+      });
+      return tesseractScriptPromise;
+    }
+
+    function preprocessMeterImageForOcr(dataUrl) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1200;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          try {
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const d = imgData.data;
+            for (let i = 0; i < d.length; i += 4) {
+              const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              const boosted = Math.max(0, Math.min(255, (gray - 128) * 1.4 + 128));
+              d[i] = d[i + 1] = d[i + 2] = boosted;
+            }
+            ctx.putImageData(imgData, 0, 0);
+          } catch (e) {}
+          resolve(canvas.toDataURL("image/jpeg", 0.85));
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
+    }
+
+    function compressMeterPhotoFile(file, maxDim = 800, quality = 0.45) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Datei konnte nicht gelesen werden"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Bild konnte nicht geladen werden"));
+          img.onload = () => {
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve({
+              storedDataUrl: canvas.toDataURL("image/jpeg", quality),
+              origDataUrl: reader.result
+            });
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function runMeterOcrOnCurrentPhoto(overrideDataUrl = null) {
+      if (!meterReadingModalState) return;
+      const src = overrideDataUrl || meterReadingModalState.photoDataUrl;
+      if (!src) return;
+      meterReadingModalState.isRunningOcr = true;
+      meterReadingModalState.ocrStatus = "🔍 Zählerstand wird ausgelesen… (lädt OCR-Engine)";
+      meterReadingModalState.ocrCandidates = [];
+      renderModals();
+      try {
+        const Tesseract = await loadTesseractScriptLazy();
+        const pre = await preprocessMeterImageForOcr(src);
+        const res = await Tesseract.recognize(pre, "eng", {
+          tessedit_char_whitelist: "0123456789.,kWhm³: -OBIS"
+        });
+        const rawText = String(res && res.data && res.data.text ? res.data.text : "").trim();
+        if (!meterReadingModalState) return;
+        const prev = getPreviousMeterReadingForModal(meterReadingModalState);
+        const cfg = getMeterConfig(meterReadingModalState.meterType);
+        const cands = parseMeterOcrTextJs(rawText, meterReadingModalState.meterType, prev ? Number(prev.value) : null, cfg.meterNumber);
+        meterReadingModalState.ocrRawText = rawText;
+        meterReadingModalState.ocrCandidates = cands;
+        if (cands.length > 0) {
+          meterReadingModalState.valueText = cands[0].formatted;
+          meterReadingModalState.ocrStatus = `✅ Stand erkannt: ${cands[0].formatted} ${cfg.unit} (bitte kurz prüfen)`;
+        } else if (rawText) {
+          meterReadingModalState.ocrStatus = "ℹ️ Text erkannt, aber keine eindeutige Zahl gefunden – bitte manuell eingeben.";
+        } else {
+          meterReadingModalState.ocrStatus = "⚠️ Kein Text erkannt – bitte näher/heller fotografieren oder manuell eingeben.";
+        }
+      } catch (err) {
+        if (meterReadingModalState) {
+          meterReadingModalState.ocrStatus = "ℹ️ Automatisches Auslesen offline nicht verfügbar – Foto wurde gespeichert, bitte Stand manuell eintragen.";
+        }
+      } finally {
+        if (meterReadingModalState) {
+          meterReadingModalState.isRunningOcr = false;
+          renderModals();
+        }
+      }
+    }
+
+    async function handleMeterPhotoFile(event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = "";
+      if (!file || !meterReadingModalState) return;
+      try {
+        meterReadingModalState.isRunningOcr = true;
+        meterReadingModalState.ocrStatus = "📷 Foto wird komprimiert…";
+        renderModals();
+        const { storedDataUrl, origDataUrl } = await compressMeterPhotoFile(file, 800, 0.45);
+        if (!meterReadingModalState) return;
+        meterReadingModalState.photoDataUrl = storedDataUrl;
+        await runMeterOcrOnCurrentPhoto(origDataUrl);
+      } catch (err) {
+        if (meterReadingModalState) {
+          meterReadingModalState.isRunningOcr = false;
+          meterReadingModalState.ocrStatus = "⚠️ Foto konnte nicht verarbeitet werden.";
+          renderModals();
+        }
+      }
+    }
+
+    function saveMeterReadingFromModal() {
+      const ms = meterReadingModalState;
+      if (!ms) return;
+      const val = parseGermanDecimalJs(ms.valueText);
+      if (val === null || val < 0) {
+        ms.errorMsg = "Bitte einen gültigen Zählerstand eingeben.";
+        renderModals();
+        return;
+      }
+      const finalRemarks = ms.remarks.slice();
+      const pending = (ms.customRemarkInput || "").trim();
+      if (pending && !finalRemarks.some(x => x.toLowerCase() === pending.toLowerCase())) {
+        finalRemarks.push(pending);
+      }
+      const isReset = Boolean(ms.isMeterReset) || finalRemarks.some(x => x.toLowerCase() === "zählerwechsel");
+      const nowMs = Date.now();
+      const baseB64 = ms.photoDataUrl && ms.photoDataUrl.includes("base64,") ? ms.photoDataUrl.split("base64,")[1] : "";
+      if (ms.id !== null) {
+        const idx = state.meterReadings.findIndex(r => r.id === ms.id);
+        if (idx >= 0) {
+          state.meterReadings[idx] = {
+            ...state.meterReadings[idx],
+            meterType: ms.meterType,
+            value: val,
+            dateIso: ms.dateIso || todayIso(),
+            timeHm: ms.timeHm || "",
+            remarks: finalRemarks,
+            isMeterReset: isReset,
+            photoDataUrl: ms.photoDataUrl || "",
+            photoBase64: baseB64,
+            ocrRawText: ms.ocrRawText || ""
+          };
+        }
+      } else {
+        const newId = state.nextId++;
+        state.meterReadings.push({
+          id: newId,
+          meterType: ms.meterType,
+          value: val,
+          dateIso: ms.dateIso || todayIso(),
+          timeHm: ms.timeHm || "",
+          note: "",
+          remarks: finalRemarks,
+          isMeterReset: isReset,
+          photoDataUrl: ms.photoDataUrl || "",
+          photoBase64: baseB64,
+          ocrRawText: ms.ocrRawText || "",
+          createdAtEpochMs: nowMs
+        });
+      }
+      if (ms.advanceReminder && ms.linkedReminderId !== null) {
+        const rIdx = (state.meterReminders || []).findIndex(r => r.id === ms.linkedReminderId);
+        if (rIdx >= 0) {
+          const rem = state.meterReminders[rIdx];
+          if (rem.isRecurring) {
+            rem.nextDateIso = meterAdvanceReminderNextDateJs(rem, todayIso());
+            rem.lastCompletedIso = todayIso();
+          } else {
+            rem.enabled = false;
+            rem.lastCompletedIso = todayIso();
+          }
+        }
+      }
+      addLog(`${getMeterTypeMeta(ms.meterType).icon} ${getMeterDisplayName(ms.meterType)}-Stand gespeichert: ${formatMeterNumberDeJs(val)} ${getMeterConfig(ms.meterType).unit}`);
+      meterReadingModalState = null;
+      saveState();
+    }
+
+    function confirmDeleteMeterReading(readingId) {
+      const r = (state.meterReadings || []).find(x => x.id === readingId);
+      if (!r) return;
+      const mt = getMeterTypeMeta(r.meterType);
+      requestDeleteConfirm(`${mt.label}-Stand vom ${formatIsoToDdMmYyyy(r.dateIso)} (${formatMeterNumberDeJs(r.value)} ${getMeterConfig(mt.id).unit}) löschen?`, () => {
+        state.meterReadings = state.meterReadings.filter(x => x.id !== readingId);
+        addLog(`🗑️ ${mt.label}-Stand gelöscht.`);
+        saveState();
+      });
+    }
+
+    function openMeterReminderModal(reminderId) {
+      ensureMeterStateDefaults(state);
+      if (reminderId !== null && reminderId !== undefined) {
+        const ex = (state.meterReminders || []).find(r => r.id === reminderId);
+        if (!ex) return;
+        meterReminderModalState = {
+          id: ex.id,
+          meterType: ex.meterType || "ALL",
+          title: ex.title || "Zählerstände ablesen",
+          nextDateIso: ex.nextDateIso || todayIso(),
+          anchorDayOfMonth: ex.anchorDayOfMonth || 1,
+          timeHm: ex.timeHm || `${String(ex.reminderHour ?? 9).padStart(2, "0")}:${String(ex.reminderMinute ?? 0).padStart(2, "0")}`,
+          isRecurring: ex.isRecurring !== false,
+          repeatCount: String(ex.repeatCount || 1),
+          repeatUnit: ex.repeatUnit || "MONTHS",
+          leadDays: Number(ex.leadDays) || 0,
+          note: ex.note || "",
+          enabled: ex.enabled !== false
+        };
+      } else {
+        const defDate = meterAddAnchoredIntervalJs(todayIso().slice(0, 8) + "01", 1, 1, "MONTHS");
+        const scope = meterFilter === "ALL" ? "ALL" : meterFilter;
+        meterReminderModalState = {
+          id: null,
+          meterType: scope,
+          title: scope === "STROM" ? "Stromzähler ablesen" : (scope === "GAS" ? "Gaszähler ablesen" : (scope === "WASSER" ? "Wasserzähler ablesen" : "Zählerstände ablesen")),
+          nextDateIso: defDate,
+          anchorDayOfMonth: 1,
+          timeHm: "09:00",
+          isRecurring: true,
+          repeatCount: "1",
+          repeatUnit: "MONTHS",
+          leadDays: 0,
+          note: "",
+          enabled: true
+        };
+      }
+      renderModals();
+    }
+
+    function setMeterReminderQuickDate(mode) {
+      if (!meterReminderModalState) return;
+      const t = parseIsoUtcParts(todayIso());
+      let nextIso = todayIso();
+      if (mode === "next1") {
+        nextIso = meterAddAnchoredIntervalJs(`${t.y}-${String(t.m).padStart(2, "0")}-01`, 1, 1, "MONTHS");
+      } else if (mode === "mid15") {
+        nextIso = t.d < 15
+          ? `${t.y}-${String(t.m).padStart(2, "0")}-15`
+          : meterAddAnchoredIntervalJs(`${t.y}-${String(t.m).padStart(2, "0")}-15`, 15, 1, "MONTHS");
+      } else if (mode === "monthEnd") {
+        const dEnd = daysInMonthJs(t.y, t.m);
+        nextIso = `${t.y}-${String(t.m).padStart(2, "0")}-${String(dEnd).padStart(2, "0")}`;
+      } else if (mode === "yearEnd") {
+        nextIso = `${t.y}-12-31`;
+      }
+      meterReminderModalState.nextDateIso = nextIso;
+      const p = parseIsoUtcParts(nextIso);
+      if (p) meterReminderModalState.anchorDayOfMonth = p.d;
+      renderModals();
+    }
+
+    function saveMeterReminderFromModal() {
+      const m = meterReminderModalState;
+      if (!m) return;
+      const [hStr, minStr] = String(m.timeHm || "09:00").split(":");
+      const rHour = Math.max(0, Math.min(23, parseInt(hStr, 10) || 9));
+      const rMin = Math.max(0, Math.min(59, parseInt(minStr, 10) || 0));
+      const finalIso = normalizeDateInputToIso(m.nextDateIso) || todayIso();
+      const fp = parseIsoUtcParts(finalIso);
+      const item = {
+        id: m.id !== null ? m.id : state.nextId++,
+        title: (m.title || "").trim() || "Zähler ablesen",
+        meterType: m.meterType || "ALL",
+        nextDateIso: finalIso,
+        anchorDayOfMonth: Math.max(1, Math.min(31, Number(m.anchorDayOfMonth) || (fp ? fp.d : 1))),
+        isRecurring: Boolean(m.isRecurring),
+        repeatCount: Math.max(1, parseInt(m.repeatCount, 10) || 1),
+        repeatUnit: m.repeatUnit || "MONTHS",
+        leadDays: Math.max(0, parseInt(m.leadDays, 10) || 0),
+        reminderHour: rHour,
+        reminderMinute: rMin,
+        timeHm: `${String(rHour).padStart(2, "0")}:${String(rMin).padStart(2, "0")}`,
+        note: (m.note || "").trim(),
+        enabled: m.enabled !== false,
+        lastCompletedIso: null
+      };
+      if (m.id !== null) {
+        const idx = state.meterReminders.findIndex(r => r.id === m.id);
+        if (idx >= 0) state.meterReminders[idx] = { ...state.meterReminders[idx], ...item };
+      } else {
+        state.meterReminders.push(item);
+      }
+      addLog(`🔔 Ablese-Erinnerung gespeichert: ${item.title} (${formatIsoToDdMmYyyy(item.nextDateIso)})`);
+      meterReminderModalState = null;
+      saveState();
+    }
+
+    function advanceMeterReminderQuick(remId) {
+      const rem = (state.meterReminders || []).find(r => r.id === remId);
+      if (!rem) return;
+      rem.nextDateIso = meterAdvanceReminderNextDateJs(rem, todayIso());
+      rem.lastCompletedIso = todayIso();
+      addLog(`⏭ Erinnerung „${rem.title}“ auf ${formatIsoToDdMmYyyy(rem.nextDateIso)} verschoben.`);
+      saveState();
+    }
+
+    function confirmDeleteMeterReminder(remId) {
+      const rem = (state.meterReminders || []).find(r => r.id === remId);
+      if (!rem) return;
+      requestDeleteConfirm(`Erinnerung „${rem.title}“ löschen?`, () => {
+        state.meterReminders = state.meterReminders.filter(r => r.id !== remId);
+        meterReminderModalState = null;
+        addLog(`🗑️ Ablese-Erinnerung gelöscht.`);
+        saveState();
+      });
+    }
+
+    function openMeterConfigModal() {
+      ensureMeterStateDefaults(state);
+      const draft = {};
+      METER_TYPES.forEach(mt => {
+        const cfg = getMeterConfig(mt.id);
+        draft[mt.id] = {
+          ...cfg,
+          priceText: cfg.pricePerUnit !== null ? formatInputNumberDeJs(cfg.pricePerUnit) : "",
+          gasFactorText: formatInputNumberDeJs(cfg.gasKwhFactor || 10.5)
+        };
+      });
+      meterConfigModalState = { activeType: meterFilter === "ALL" ? "STROM" : meterFilter, draft };
+      renderModals();
+    }
+
+    function saveMeterConfigFromModal() {
+      if (!meterConfigModalState) return;
+      METER_TYPES.forEach(mt => {
+        const d = meterConfigModalState.draft[mt.id];
+        const price = parseGermanDecimalJs(d.priceText);
+        const factor = mt.id === "GAS" ? (parseGermanDecimalJs(d.gasFactorText) || 10.5) : 10.5;
+        state.meterConfigs[mt.id] = {
+          meterType: mt.id,
+          customName: (d.customName || "").trim(),
+          meterNumber: (d.meterNumber || "").trim(),
+          unit: (d.unit || "").trim() || mt.defaultUnit,
+          pricePerUnit: (price !== null && price >= 0) ? price : null,
+          gasKwhFactor: factor > 0 ? factor : 10.5,
+          generalNotes: (d.generalNotes || "").trim()
+        };
+      });
+      meterConfigModalState = null;
+      addLog("⚙ Tarife & Zählerdaten gespeichert.");
+      saveState();
+    }
+
+    function renderMeterReadingModalHtml() {
+      const ms = meterReadingModalState;
+      const mt = getMeterTypeMeta(ms.meterType);
+      const cfg = getMeterConfig(mt.id);
+      const prev = getPreviousMeterReadingForModal(ms);
+      const liveVal = parseGermanDecimalJs(ms.valueText);
+      const liveDelta = (liveVal !== null && prev && !ms.isMeterReset) ? (liveVal - Number(prev.value)) : null;
+      const approxKb = ms.photoDataUrl ? Math.max(1, Math.round((ms.photoDataUrl.length * 0.75) / 1024)) : 0;
+      const linkedRem = ms.linkedReminderId !== null ? (state.meterReminders || []).find(r => r.id === ms.linkedReminderId) : null;
+
+      return `
+        <div class="modal-backdrop" onclick="meterReadingModalState=null; renderModals();">
+          <div class="modal" style="max-width:400px;" onclick="event.stopPropagation()">
+            <div class="modal-header-sticky">
+              <div class="modal-title">${ms.id !== null ? "✏️ Zählerstand bearbeiten" : "⚡ Zählerstand erfassen"}</div>
+              <button class="compact-btn" onclick="meterReadingModalState=null; renderModals();">✕</button>
+            </div>
+
+            <div style="display:flex; gap:5px;">
+              ${METER_TYPES.map(t => {
+                const act = ms.meterType === t.id;
+                return `<button class="meter-pill ${act ? 'active' : ''}" style="flex:1; ${act ? `border-color:${t.color}; color:${t.color};` : ''}" onclick="meterReadingModalState.meterType='${t.id}'; renderModals();">${t.icon} ${t.label}</button>`;
+              }).join("")}
+            </div>
+            ${prev ? `<div style="font-size:11px; color:var(--text-secondary);">Letzter Stand: ${escapeHtml(formatMeterNumberDeJs(prev.value))} ${escapeHtml(cfg.unit)} am ${escapeHtml(formatIsoToDdMmYyyy(prev.dateIso))}</div>` : ""}
+
+            <div style="background:var(--bg-slate); border:1px solid var(--border-slate); border-radius:10px; padding:9px; display:flex; flex-direction:column; gap:7px;">
+              <div style="font-size:12px; font-weight:700; color:var(--text-primary);">📷 Zählerfoto & Auto-Auslesen</div>
+              <div style="display:flex; gap:6px;">
+                <button type="button" class="compact-btn" style="flex:1;" onclick="document.getElementById('meter-camera-input').click()">📷 Kamera</button>
+                <button type="button" class="compact-btn" style="flex:1;" onclick="document.getElementById('meter-gallery-input').click()">🖼️ Galerie</button>
+              </div>
+              ${ms.photoDataUrl ? `
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <img src="${ms.photoDataUrl}" style="width:56px; height:56px; object-fit:cover; border-radius:8px; border:1px solid ${mt.color};" alt="Zählerfoto Vorschau" />
+                  <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;">
+                    <span style="font-size:10.5px; color:var(--text-secondary);">Gespeichert (~${approxKb} KB, komprimiert)</span>
+                    <div style="display:flex; gap:5px;">
+                      <button type="button" class="compact-btn" style="padding:3px 7px; font-size:10.5px;" onclick="runMeterOcrOnCurrentPhoto()">🔄 Neu lesen</button>
+                      <button type="button" class="compact-btn" style="padding:3px 7px; font-size:10.5px;" onclick="meterReadingModalState.photoDataUrl=''; meterReadingModalState.ocrCandidates=[]; renderModals();">✕ Foto</button>
+                    </div>
+                  </div>
+                </div>
+              ` : ""}
+              ${ms.ocrStatus ? `<div style="font-size:11px; color:${ms.ocrStatus.startsWith('✅') ? 'var(--tree-green)' : 'var(--text-secondary)'};">${ms.isRunningOcr ? '⏳ ' : ''}${escapeHtml(ms.ocrStatus)}</div>` : ""}
+              ${ms.ocrCandidates.length ? `
+                <div class="meter-pill-row">
+                  ${ms.ocrCandidates.map(c => `<button type="button" class="meter-pill ${ms.valueText === c.formatted ? 'active' : ''}" style="${ms.valueText === c.formatted ? `border-color:${mt.color}; color:${mt.color};` : ''}" onclick="meterReadingModalState.valueText='${escapeHtml(c.formatted)}'; renderModals();">${escapeHtml(c.formatted)} (${escapeHtml(c.reason)})</button>`).join("")}
+                </div>
+              ` : ""}
+              ${ms.ocrRawText ? `
+                <div style="font-size:10.5px; color:var(--accent-steel); cursor:pointer; font-weight:600;" onclick="meterReadingModalState.showRawOcr=!meterReadingModalState.showRawOcr; renderModals();">${ms.showRawOcr ? '▲ Rohtext ausblenden' : '▼ Erkannten Rohtext anzeigen'}</div>
+                ${ms.showRawOcr ? `<div style="font-size:10px; color:var(--text-muted); white-space:pre-wrap; max-height:80px; overflow-y:auto;">${escapeHtml(ms.ocrRawText)}</div>` : ""}
+              ` : ""}
+            </div>
+
+            <div>
+              <label style="font-size:11px; color:var(--text-secondary); font-weight:600;">Zählerstand (${escapeHtml(cfg.unit)}) *</label>
+              <input class="field-input" inputmode="decimal" placeholder="z.B. 14582,4" value="${escapeHtml(ms.valueText)}" oninput="meterReadingModalState.valueText=this.value; meterReadingModalState.errorMsg='';" />
+              ${liveDelta !== null ? `<div style="font-size:11px; font-weight:600; margin-top:3px; color:${liveDelta >= 0 ? 'var(--tree-green)' : '#DC2626'};">${liveDelta >= 0 ? `Verbrauch seit ${escapeHtml(formatIsoToDdMmYyyy(prev.dateIso))}: +${escapeHtml(formatMeterNumberDeJs(liveDelta, 2))} ${escapeHtml(cfg.unit)}` : `⚠️ Kleiner als letzter Stand (${escapeHtml(formatMeterNumberDeJs(prev.value))}). Bei Zählerwechsel unten aktivieren.`}</div>` : ""}
+            </div>
+
+            <div style="display:grid; grid-template-columns:1.3fr 0.9fr; gap:6px;">
+              <input id="mr-date" class="field-input" style="cursor:pointer;" value="${escapeHtml(formatIsoToDdMmYyyy(ms.dateIso))}" onclick="openCalendarPicker('mr-date')" onfocus="openCalendarPicker('mr-date')" readonly />
+              <input type="time" class="field-input" value="${escapeHtml(ms.timeHm)}" oninput="meterReadingModalState.timeHm=this.value;" />
+            </div>
+
+            <label style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-slate); padding:7px 9px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer;">
+              <span>🔄 Zählerwechsel / Neuer Startwert</span>
+              <input type="checkbox" ${ms.isMeterReset ? "checked" : ""} onchange="meterReadingModalState.isMeterReset=this.checked; renderModals();" />
+            </label>
+
+            <div style="display:flex; flex-direction:column; gap:5px;">
+              <span style="font-size:12px; font-weight:700; color:var(--text-primary);">📝 Bemerkungen (mehrere möglich)</span>
+              <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                ${PRESET_METER_REMARKS.map(pr => {
+                  const sel = ms.remarks.some(x => x.toLowerCase() === pr.toLowerCase());
+                  return `<button type="button" class="meter-pill ${sel ? 'active' : ''}" style="${sel ? `border-color:${mt.color}; color:${mt.color};` : ''}" onclick="toggleMeterPresetRemark('${escapeHtml(pr)}')">${sel ? "✓ " : ""}${escapeHtml(pr)}</button>`;
+                }).join("")}
+              </div>
+              <div style="display:flex; gap:5px;">
+                <input id="mr-custom-remark" class="field-input" style="flex:1;" placeholder="Eigene Bemerkung hinzufügen..." value="${escapeHtml(ms.customRemarkInput)}" oninput="meterReadingModalState.customRemarkInput=this.value;" onkeydown="if(event.key==='Enter'){event.preventDefault(); addCustomMeterRemark();}" />
+                <button type="button" class="compact-btn" onclick="addCustomMeterRemark()">+</button>
+              </div>
+              ${ms.remarks.length ? `
+                <div style="display:flex; flex-direction:column; gap:3px;">
+                  ${ms.remarks.map((rm, idx) => `
+                    <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-slate); border:1px solid var(--border-slate); border-radius:7px; padding:4px 8px; font-size:11.5px;">
+                      <span>📝 ${escapeHtml(rm)}</span>
+                      <span style="color:var(--warn-amber); cursor:pointer; font-weight:700; padding:0 4px;" onclick="removeMeterRemark(${idx})">✕</span>
+                    </div>
+                  `).join("")}
+                </div>
+              ` : ""}
+            </div>
+
+            ${(linkedRem && ms.id === null) ? `
+              <label style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-slate); border:1px solid var(--border-slate); padding:7px 9px; border-radius:8px; font-size:11px; gap:8px; cursor:pointer;">
+                <span>${linkedRem.isRecurring ? `Erinnerung „${escapeHtml(linkedRem.title)}“ weiterschalten` : `Erinnerung „${escapeHtml(linkedRem.title)}“ erledigen`}</span>
+                <input type="checkbox" ${ms.advanceReminder ? "checked" : ""} onchange="meterReadingModalState.advanceReminder=this.checked;" />
+              </label>
+            ` : ""}
+
+            ${ms.errorMsg ? `<div style="font-size:11.5px; color:#DC2626; font-weight:600;">${escapeHtml(ms.errorMsg)}</div>` : ""}
+
+            <div class="modal-footer" style="justify-content:flex-end;">
+              <button class="compact-btn" onclick="meterReadingModalState=null; renderModals();">Abbrechen</button>
+              <button class="compact-btn primary" onclick="saveMeterReadingFromModal()">💾 Speichern</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMeterPhotoLightboxModalHtml() {
+      const r = (state.meterReadings || []).find(x => x.id === meterPhotoLightboxReadingId);
+      if (!r) { meterPhotoLightboxReadingId = null; return ""; }
+      const mt = getMeterTypeMeta(r.meterType);
+      const cfg = getMeterConfig(mt.id);
+      const src = r.photoDataUrl || (r.photoBase64 ? (r.photoBase64.startsWith("data:") ? r.photoBase64 : `data:image/jpeg;base64,${r.photoBase64}`) : "");
+      const remarks = allRemarksForMeterReadingJs(r);
+      return `
+        <div class="modal-backdrop" style="background:rgba(0,0,0,0.92);" onclick="meterPhotoLightboxReadingId=null; renderModals();">
+          <div style="width:100%; max-width:540px; padding:14px; display:flex; flex-direction:column; gap:10px;" onclick="event.stopPropagation()">
+            <div style="display:flex; justify-content:space-between; align-items:center; color:#FFF;">
+              <div>
+                <div style="font-size:15px; font-weight:800;">${mt.icon} ${escapeHtml(getMeterDisplayName(mt.id))}: ${escapeHtml(formatMeterNumberDeJs(r.value))} ${escapeHtml(cfg.unit)}</div>
+                <div style="font-size:12px; color:#CBD5E1;">${escapeHtml(formatIsoToDdMmYyyy(r.dateIso))}${r.timeHm ? ` • ${escapeHtml(r.timeHm)}` : ""}</div>
+              </div>
+              <button class="compact-btn" onclick="meterPhotoLightboxReadingId=null; renderModals();">✕ Schließen</button>
+            </div>
+            ${src ? `<img src="${src}" style="width:100%; max-height:70vh; object-fit:contain; border-radius:10px;" alt="Zählerfoto" />` : `<div style="color:#CBD5E1; text-align:center; padding:40px;">Kein Foto gefunden.</div>`}
+            ${remarks.length ? `<div style="font-size:12px; color:#E2E8F0;">📝 ${escapeHtml(remarks.join(" • "))}</div>` : ""}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMeterReminderModalHtml() {
+      const m = meterReminderModalState;
+      return `
+        <div class="modal-backdrop" onclick="meterReminderModalState=null; renderModals();">
+          <div class="modal" style="max-width:390px;" onclick="event.stopPropagation()">
+            <div class="modal-header-sticky">
+              <div class="modal-title">${m.id !== null ? "✏️ Erinnerung bearbeiten" : "🔔 Neue Ablese-Erinnerung"}</div>
+              <button class="compact-btn" onclick="meterReminderModalState=null; renderModals();">✕</button>
+            </div>
+            <div class="meter-pill-row">
+              ${[["ALL", "📊 Alle"], ["STROM", "⚡ Strom"], ["GAS", "🔥 Gas"], ["WASSER", "💧 Wasser"]].map(([id, lbl]) => {
+                const act = m.meterType === id;
+                return `<button class="meter-pill ${act ? 'active' : ''}" style="${act ? 'border-color:var(--accent-steel); color:var(--accent-steel);' : ''}" onclick="meterReminderModalState.meterType='${id}'; if(meterReminderModalState.id===null){meterReminderModalState.title='${id === "STROM" ? "Stromzähler ablesen" : (id === "GAS" ? "Gaszähler ablesen" : (id === "WASSER" ? "Wasserzähler ablesen" : "Zählerstände ablesen"))}';} renderModals();">${lbl}</button>`;
+              }).join("")}
+            </div>
+            <input class="field-input" placeholder="Titel" value="${escapeHtml(m.title)}" oninput="meterReminderModalState.title=this.value;" />
+            <div style="display:grid; grid-template-columns:1.3fr 0.9fr; gap:6px;">
+              <input id="mrem-date" class="field-input" style="cursor:pointer;" value="${escapeHtml(formatIsoToDdMmYyyy(m.nextDateIso))}" onclick="openCalendarPicker('mrem-date')" onfocus="openCalendarPicker('mrem-date')" readonly />
+              <input type="time" class="field-input" value="${escapeHtml(m.timeHm)}" oninput="meterReminderModalState.timeHm=this.value;" />
+            </div>
+            <div class="meter-pill-row">
+              <button type="button" class="meter-pill" onclick="setMeterReminderQuickDate('next1')">1. nächster Mon.</button>
+              <button type="button" class="meter-pill" onclick="setMeterReminderQuickDate('mid15')">15. Mon.</button>
+              <button type="button" class="meter-pill" onclick="setMeterReminderQuickDate('monthEnd')">Monatsende</button>
+              <button type="button" class="meter-pill" onclick="setMeterReminderQuickDate('yearEnd')">31.12.</button>
+            </div>
+            <label style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-slate); padding:7px 9px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer;">
+              <span>🔁 Wiederkehrende Erinnerung</span>
+              <input type="checkbox" ${m.isRecurring ? "checked" : ""} onchange="meterReminderModalState.isRecurring=this.checked; renderModals();" />
+            </label>
+            ${m.isRecurring ? `
+              <div class="meter-pill-row">
+                ${[["Monatlich", 1, "MONTHS"], ["Vierteljährl.", 3, "MONTHS"], ["Halbjährl.", 6, "MONTHS"], ["Jährlich", 1, "YEARS"]].map(([lbl, c, u]) => {
+                  const act = String(m.repeatCount) === String(c) && m.repeatUnit === u;
+                  return `<button type="button" class="meter-pill ${act ? 'active' : ''}" style="${act ? 'border-color:var(--accent-steel); color:var(--accent-steel);' : ''}" onclick="meterReminderModalState.repeatCount='${c}'; meterReminderModalState.repeatUnit='${u}'; renderModals();">${lbl}</button>`;
+                }).join("")}
+              </div>
+              <div style="display:grid; grid-template-columns:80px 1fr; gap:6px;">
+                <input type="number" min="1" class="field-input" value="${escapeHtml(m.repeatCount)}" oninput="meterReminderModalState.repeatCount=this.value;" />
+                <select class="field-select" onchange="meterReminderModalState.repeatUnit=this.value;">
+                  <option value="DAYS" ${m.repeatUnit === "DAYS" ? "selected" : ""}>Tage</option>
+                  <option value="WEEKS" ${m.repeatUnit === "WEEKS" ? "selected" : ""}>Wochen</option>
+                  <option value="MONTHS" ${m.repeatUnit === "MONTHS" ? "selected" : ""}>Monate</option>
+                  <option value="YEARS" ${m.repeatUnit === "YEARS" ? "selected" : ""}>Jahre</option>
+                </select>
+              </div>
+            ` : ""}
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+              <span style="font-size:11px; color:var(--text-secondary);">Hinweis:</span>
+              ${[[0, "Am Tag"], [1, "1T vorher"], [3, "3T vorher"]].map(([d, lbl]) => {
+                const act = Number(m.leadDays) === d;
+                return `<button type="button" class="meter-pill ${act ? 'active' : ''}" style="${act ? 'border-color:var(--accent-steel); color:var(--accent-steel);' : ''}" onclick="meterReminderModalState.leadDays=${d}; renderModals();">${lbl}</button>`;
+              }).join("")}
+            </div>
+            <input class="field-input" placeholder="Bemerkung (optional, z.B. Zähler im Keller)" value="${escapeHtml(m.note)}" oninput="meterReminderModalState.note=this.value;" />
+            <label style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-slate); padding:7px 9px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer;">
+              <span>Aktiv</span>
+              <input type="checkbox" ${m.enabled ? "checked" : ""} onchange="meterReminderModalState.enabled=this.checked;" />
+            </label>
+            <div class="modal-footer" style="justify-content:space-between;">
+              ${m.id !== null ? `<button class="compact-btn danger" onclick="confirmDeleteMeterReminder(${Number(m.id)})">🗑️ Löschen</button>` : `<span></span>`}
+              <div class="btn-row">
+                <button class="compact-btn" onclick="meterReminderModalState=null; renderModals();">Abbrechen</button>
+                <button class="compact-btn primary" onclick="saveMeterReminderFromModal()">💾 Speichern</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMeterConfigModalHtml() {
+      const mc = meterConfigModalState;
+      const d = mc.draft[mc.activeType];
+      return `
+        <div class="modal-backdrop" onclick="meterConfigModalState=null; renderModals();">
+          <div class="modal" style="max-width:390px;" onclick="event.stopPropagation()">
+            <div class="modal-header-sticky">
+              <div class="modal-title">⚙ Tarife & Zähler-Stammdaten</div>
+              <button class="compact-btn" onclick="meterConfigModalState=null; renderModals();">✕</button>
+            </div>
+            <div style="display:flex; gap:5px;">
+              ${METER_TYPES.map(t => {
+                const act = mc.activeType === t.id;
+                return `<button class="meter-pill ${act ? 'active' : ''}" style="flex:1; ${act ? `border-color:${t.color}; color:${t.color};` : ''}" onclick="meterConfigModalState.activeType='${t.id}'; renderModals();">${t.icon} ${t.label}</button>`;
+              }).join("")}
+            </div>
+            <input class="field-input" placeholder="Bezeichnung (optional)" value="${escapeHtml(d.customName)}" oninput="meterConfigModalState.draft['${mc.activeType}'].customName=this.value;" />
+            <input class="field-input" placeholder="Zählernummer (wird beim OCR ignoriert)" value="${escapeHtml(d.meterNumber)}" oninput="meterConfigModalState.draft['${mc.activeType}'].meterNumber=this.value;" />
+            <div style="display:grid; grid-template-columns:0.8fr 1.2fr; gap:6px;">
+              <input class="field-input" placeholder="Einheit" value="${escapeHtml(d.unit)}" oninput="meterConfigModalState.draft['${mc.activeType}'].unit=this.value;" />
+              <input class="field-input" inputmode="decimal" placeholder="Preis €/Einheit" value="${escapeHtml(d.priceText)}" oninput="meterConfigModalState.draft['${mc.activeType}'].priceText=this.value;" />
+            </div>
+            ${mc.activeType === "GAS" ? `<input class="field-input" inputmode="decimal" placeholder="Gas-Umrechnung (kWh pro m³, z.B. 10,5)" value="${escapeHtml(d.gasFactorText)}" oninput="meterConfigModalState.draft['GAS'].gasFactorText=this.value;" />` : ""}
+            <input class="field-input" placeholder="Standort / allgemeine Bemerkung" value="${escapeHtml(d.generalNotes)}" oninput="meterConfigModalState.draft['${mc.activeType}'].generalNotes=this.value;" />
+            <div class="modal-footer" style="justify-content:flex-end;">
+              <button class="compact-btn" onclick="meterConfigModalState=null; renderModals();">Abbrechen</button>
+              <button class="compact-btn primary" onclick="saveMeterConfigFromModal()">💾 Speichern</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function checkDueMeterRemindersJs() {
+      if (state.metersEnabled === false || !Array.isArray(state.meterReminders)) return;
+      const due = state.meterReminders.filter(r => r && r.enabled !== false && meterDaysUntilReminderJs(r) <= (Number(r.leadDays) || 0));
+      if (due.length > 0) {
+        addLog(`⚡ ${due.length} fällige Zähler-Erinnerung(en): ${due.map(r => r.title).join(", ")}`);
+      }
+    }
+
     async function copyBackupJsonToClipboard() {
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.82",
+        version: "1.0.83",
         createdAt: dateStr,
         state
       };
       const jsonStr = JSON.stringify(backupPayload, null, 2);
       try {
         await navigator.clipboard.writeText(jsonStr);
-        addLog(`📋 Vollständiges JSON-Backup (${state.persons.length} Kontakte, ${(state.wichtelGroups || []).length} Wichtelrunden, ${(state.wichtelHistory || []).length} Historie) in Zwischenablage kopiert.`);
+        addLog(`📋 Vollständiges JSON-Backup (${state.persons.length} Kontakte, ${(state.meterReadings || []).length} Zählerstände, ${(state.wichtelGroups || []).length} Wichtelrunden, ${(state.wichtelHistory || []).length} Historie) in Zwischenablage kopiert.`);
       } catch (e) {
         addLog("⚠️ Zwischenablage nicht verfügbar – nutze den .json Download.");
       }
@@ -10244,7 +12120,7 @@
       const fileName = `Remember-Me-Sicherung-${dateStr}.json`;
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.82",
+        version: "1.0.83",
         createdAt: dateStr,
         state
       };
@@ -10267,7 +12143,7 @@
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({
             title: `Remember Me Sicherung (${dateStr})`,
-            text: `Sicherungsdatei (${state.persons.length} Kontakte, ${state.relations.length} Beziehungen)`,
+            text: `Sicherungsdatei (${state.persons.length} Kontakte, ${state.relations.length} Beziehungen, ${(state.meterReadings || []).length} Zählerstände)`,
             files: [file]
           });
           addLog(`Sicherungsdatei "${fileName}" geteilt.`);
@@ -10278,7 +12154,7 @@
       // Mail-Programm öffnen
       const recipient = (state.backupEmail || "").trim();
       const subject = `Remember Me – Sicherung vom ${dateStr}`;
-      const body = `Hallo,\n\nanbei die Remember Me Sicherung vom ${dateStr} (${state.persons.length} Kontakte, ${state.relations.length} Beziehungen).\nDie Datei "${fileName}" wurde heruntergeladen und kann dieser E-Mail angehängt werden.\n\n--- Sicherungsdaten (JSON) ---\n${jsonStr}`;
+      const body = `Hallo,\n\nanbei die Remember Me Sicherung vom ${dateStr} (${state.persons.length} Kontakte, ${state.relations.length} Beziehungen, ${(state.meterReadings || []).length} Zählerstände).\nDie Datei "${fileName}" wurde heruntergeladen und kann dieser E-Mail angehängt werden.\n\n--- Sicherungsdaten (JSON) ---\n${jsonStr}`;
       window.location.href = `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       addLog(`Sicherungsdatei "${fileName}" erstellt und Mail-Versand geöffnet.`);
       saveState();
@@ -10292,11 +12168,25 @@
         try {
           const parsed = JSON.parse(e.target.result);
           const importedState = parsed.state || parsed;
-          if (importedState && Array.isArray(importedState.persons)) {
-            state = importedState;
+          if (importedState && (Array.isArray(importedState.persons) || Array.isArray(importedState.meterReadings) || Array.isArray(importedState.meterReminders))) {
+            state = ensureMeterStateDefaults(Object.assign({
+              ownPairingCode: state.ownPairingCode || ("KC-ME-" + Math.floor(1000 + Math.random() * 9000)),
+              nextId: 10,
+              persons: [],
+              relations: [],
+              specialEvents: [],
+              directMessages: [],
+              wichtelGroups: []
+            }, importedState));
+            state.meterReadings = (state.meterReadings || []).map(mr => {
+              const b64 = mr.photoBase64 || "";
+              const dataUrl = mr.photoDataUrl || (b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : "");
+              const rems = allRemarksForMeterReadingJs(mr);
+              return Object.assign({}, mr, { photoDataUrl: dataUrl, remarks: rems });
+            });
             selectedTreeRootId = state.persons[0] ? state.persons[0].id : null;
             showOptionsDialog = false;
-            addLog(`Sicherung aus "${file.name}" erfolgreich wiederhergestellt (${state.persons.length} Kontakte).`);
+            addLog(`Sicherung aus "${file.name}" erfolgreich wiederhergestellt (${state.persons.length} Kontakte, ${state.meterReadings.length} Zählerstände, ${state.meterReminders.length} Ablese-Erinnerungen).`);
             saveState();
           }
         } catch (err) {
@@ -10319,9 +12209,10 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.82 gestartet.");
+    addLog("Remember Me v1.0.83 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
+    checkDueMeterRemindersJs();
   </script>
 </body>
 </html>

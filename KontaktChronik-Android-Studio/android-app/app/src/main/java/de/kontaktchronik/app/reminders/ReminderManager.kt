@@ -583,6 +583,11 @@ class DailyReminderWorker(
             }
         }
 
+        // 4. Zähler-Ablese-Erinnerungen prüfen (Strom, Gas, Wasser)
+        runCatching {
+            de.kontaktchronik.app.meters.MeterReminderNotifier.checkAndNotifyDueMeterReminders(applicationContext)
+        }
+
         RememberMeWidgetUpdater.updateAll(applicationContext)
         return Result.success()
     }
@@ -646,6 +651,7 @@ class ReminderBootReceiver : BroadcastReceiver() {
         ) {
             DailyReminderWorker.schedule(context)
             RememberMeWidgetUpdater.updateAllAsync(context)
+            de.kontaktchronik.app.meters.MeterReminderNotifier.scheduleNextMeterAlarmAsync(context)
             if (BirthdayNotificationHelper.isBirthdayPopupEnabled(context)) {
                 BirthdayNotificationHelper.scheduleDailyBirthdayAlarm(context)
                 BirthdayNotificationHelper.checkAndNotifyTodaysBirthdaysAsync(context)

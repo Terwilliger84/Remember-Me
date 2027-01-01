@@ -79,6 +79,7 @@ import de.kontaktchronik.app.data.ContactsSyncRepository
 import de.kontaktchronik.app.data.DeviceContactFullDetails
 import de.kontaktchronik.app.data.PhotoSyncMode
 import de.kontaktchronik.app.messaging.DirectMessagingService
+import de.kontaktchronik.app.meters.*
 import de.kontaktchronik.app.model.*
 import de.kontaktchronik.app.reminders.BirthdayNotificationHelper
 import de.kontaktchronik.app.reminders.DailyReminderWorker
@@ -1933,7 +1934,8 @@ data class OverviewTimelineItem(
     val isCongratulatedToday: Boolean = false,
     val primaryLine: String,
     val secondaryLine: String = "",
-    val popupReason: String
+    val popupReason: String,
+    val meterReminder: MeterReminderEntity? = null
 )
 
 @Composable
@@ -3098,8 +3100,22 @@ fun buildMergedContactPreview(
 class MainActivity : ComponentActivity() {
     private val pendingPopupRequest = mutableStateOf<Triple<Long, String, Long>?>(null)
     private val pendingOpenHomeSignal = mutableStateOf(0L)
+    private val pendingMeterTabRequest = mutableStateOf<Pair<MeterCaptureRequest?, Long>?>(null)
 
     private fun consumePopupIntent(incoming: Intent?) {
+        val openTabExtra = incoming?.getStringExtra("OPEN_TAB")
+        if (openTabExtra.equals("Zähler", ignoreCase = true)) {
+            val captureType = incoming?.getStringExtra("OPEN_METER_CAPTURE")
+            val remId = incoming?.getLongExtra("OPEN_METER_REMINDER_ID", -1L)?.takeIf { it > 0L }
+            val req = if (!captureType.isNullOrBlank()) {
+                MeterCaptureRequest(meterType = captureType, reminderId = remId)
+            } else null
+            incoming?.removeExtra("OPEN_TAB")
+            incoming?.removeExtra("OPEN_METER_CAPTURE")
+            incoming?.removeExtra("OPEN_METER_REMINDER_ID")
+            pendingMeterTabRequest.value = req to System.currentTimeMillis()
+            return
+        }
         val isWidgetHome = incoming?.getBooleanExtra("OPEN_HOME_MAIN", false) == true ||
             incoming?.data?.host.equals("widget", ignoreCase = true)
         if (isWidgetHome) {
@@ -3125,6 +3141,7 @@ class MainActivity : ComponentActivity() {
             .getString("theme_mode", "warm") ?: "warm"
         appThemeMode = AppThemeRegistry.byId(initialTheme).id
         DailyReminderWorker.schedule(this)
+        MeterReminderNotifier.scheduleNextMeterAlarmAsync(this)
         if (BirthdayNotificationHelper.isBirthdayPopupEnabled(this)) {
             BirthdayNotificationHelper.ensureNotificationChannel(this)
             BirthdayNotificationHelper.scheduleDailyBirthdayAlarm(this)
@@ -3166,7 +3183,9 @@ class MainActivity : ComponentActivity() {
                     popupRequest = pendingPopupRequest.value,
                     onConsumePopupRequest = { pendingPopupRequest.value = null },
                     openHomeSignal = pendingOpenHomeSignal.value,
-                    onConsumeOpenHomeSignal = { pendingOpenHomeSignal.value = 0L }
+                    onConsumeOpenHomeSignal = { pendingOpenHomeSignal.value = 0L },
+                    meterTabRequest = pendingMeterTabRequest.value,
+                    onConsumeMeterTabRequest = { pendingMeterTabRequest.value = null }
                 )
             }
         }
@@ -3189,7 +3208,9 @@ fun KontaktChronikApp(
     popupRequest: Triple<Long, String, Long>?,
     onConsumePopupRequest: () -> Unit,
     openHomeSignal: Long = 0L,
-    onConsumeOpenHomeSignal: () -> Unit = {}
+    onConsumeOpenHomeSignal: () -> Unit = {},
+    meterTabRequest: Pair<MeterCaptureRequest?, Long>? = null,
+    onConsumeMeterTabRequest: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -3200,10 +3221,28 @@ fun KontaktChronikApp(
     val persons by db.observeAllPersons().collectAsState(initial = emptyList())
     val relations by db.observeAllRelations().collectAsState(initial = emptyList())
     val specialEvents by db.observeAllSpecialEvents().collectAsState(initial = emptyList())
+    val meterReadings by db.observeAllMeterReadings().collectAsState(initial = emptyList())
+    val meterReminders by db.observeAllMeterReminders().collectAsState(initial = emptyList())
 
     var activeTab by remember { mutableStateOf("Übersicht") }
     var treeEnabled by remember { mutableStateOf(appPrefs.getBoolean("tree_enabled", true)) }
     var wichtelEnabled by remember { mutableStateOf(appPrefs.getBoolean("wichtel_enabled", true)) }
+    var metersEnabled by remember { mutableStateOf(appPrefs.getBoolean("meters_enabled", true)) }
+    var meterConfigs by remember { mutableStateOf(parseMeterConfigsJson(appPrefs.getString("meter_configs_json", null))) }
+    var pendingMeterCapture by remember { mutableStateOf<MeterCaptureRequest?>(null) }
+
+    fun saveMeterConfigs(updated: Map<String, MeterConfig>) {
+        meterConfigs = updated
+        appPrefs.edit().putString("meter_configs_json", serializeMeterConfigsJson(updated)).apply()
+    }
+
+    LaunchedEffect(meterTabRequest) {
+        if (meterTabRequest != null) {
+            activeTab = "Zähler"
+            pendingMeterCapture = meterTabRequest.first
+            onConsumeMeterTabRequest()
+        }
+    }
     var birthdayPopupEnabled by remember { mutableStateOf(BirthdayNotificationHelper.isBirthdayPopupEnabled(context)) }
     var birthdayPopupHour by remember { mutableStateOf(BirthdayNotificationHelper.getNotificationTime(context).first) }
     var birthdayPopupMinute by remember { mutableStateOf(BirthdayNotificationHelper.getNotificationTime(context).second) }
@@ -3719,7 +3758,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.82",
+                "Remember Me v1.0.83",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -3762,18 +3801,20 @@ fun KontaktChronikApp(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Kompakte Icon-Navigation (Übersicht, Kontakte, Stammbaum, Timer, Erinnerung, Wichteln)
+        // Kompakte Icon-Navigation (Übersicht, Kontakte, Stammbaum, Timer, Erinnerung, Zähler, Wichteln)
         val navTabItems = buildList {
             add(Triple("Übersicht", "🎂", "Übersicht"))
             add(Triple("Alle Kontakte", "👥", "Kontakte"))
             if (treeEnabled) add(Triple("Stammbaum", "🌳", "Stammbaum"))
             add(Triple("Timer", "⏳", "Timer"))
             add(Triple("Erinnerung", "🔔", "Erinnerung"))
+            if (metersEnabled) add(Triple("Zähler", "⚡", "Zähler"))
             if (wichtelEnabled) add(Triple("🎄 Wichteln", "🎄", "Wichteln"))
         }
+        val compactNav = navTabItems.size >= 7
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compactNav) 3.dp else 4.dp)
         ) {
             navTabItems.forEach { (tabId, iconStr, shortLabel) ->
                 val active = activeTab == tabId
@@ -3783,20 +3824,20 @@ fun KontaktChronikApp(
                         .background(if (active) BtnBg else CardSlate, RoundedCornerShape(10.dp))
                         .border(if (active) 1.5.dp else 1.dp, if (active) AccentSteel else BorderSlate, RoundedCornerShape(10.dp))
                         .clickable { activeTab = tabId }
-                        .padding(vertical = 6.dp, horizontal = 2.dp),
+                        .padding(vertical = 6.dp, horizontal = if (compactNav) 1.dp else 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                 ) {
                     Text(
                         iconStr,
-                        fontSize = 14.sp,
+                        fontSize = if (compactNav) 13.sp else 14.sp,
                         textAlign = TextAlign.Center,
                         style = CenteredPillTextStyle
                     )
                     Text(
                         shortLabel,
                         color = if (active) TextPrimary else TextMuted,
-                        fontSize = 9.5.sp,
+                        fontSize = if (compactNav) 8.2.sp else 9.5.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
                         style = CenteredPillTextStyle,
@@ -3809,7 +3850,7 @@ fun KontaktChronikApp(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (persons.isEmpty()) {
+        if (persons.isEmpty() && activeTab != "Zähler") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -4292,6 +4333,18 @@ fun KontaktChronikApp(
                     val visIds = filteredRemPersons.map { it.id }.toSet()
                     specialEvents.filter { visIds.contains(it.personId) }
                 }
+                val visibleMeterRems = remember(meterReminders, metersEnabled, tabSearchQuery) {
+                    if (!metersEnabled) emptyList()
+                    else {
+                        val q = tabSearchQuery.trim().lowercase()
+                        meterReminders.filter { rem ->
+                            rem.enabled && (q.isBlank() ||
+                                rem.title.lowercase().contains(q) ||
+                                rem.note.lowercase().contains(q) ||
+                                meterLabelForScope(rem.meterType).lowercase().contains(q))
+                        }
+                    }
+                }
                 Column(modifier = Modifier.fillMaxSize()) {
                     ContactSearchDropdown(
                         persons = visiblePersons,
@@ -4309,7 +4362,67 @@ fun KontaktChronikApp(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (visibleEvents.isEmpty() && filteredRemPersons.none { !it.birthdayIso.isNullOrBlank() }) {
+                        if (visibleMeterRems.isNotEmpty()) {
+                            items(visibleMeterRems, key = { "mrem_${it.id}" }) { rem ->
+                                val days = MeterReminderMath.daysUntilReminder(rem)
+                                val whenTxt = when {
+                                    days < 0L -> "Überfällig (${-days}T)"
+                                    days == 0L -> "Heute!"
+                                    days == 1L -> "Morgen"
+                                    else -> "in ${days}T"
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(CardSlate, RoundedCornerShape(10.dp))
+                                        .border(if (days <= 0L) 1.5.dp else 1.dp, if (days <= 0L) Color(0xFFF59E0B) else BorderSlate, RoundedCornerShape(10.dp))
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(meterIconForScope(rem.meterType), fontSize = 16.sp)
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { activeTab = "Zähler" }
+                                    ) {
+                                        Text(
+                                            "${rem.title} • $whenTxt",
+                                            color = TextPrimary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "${formatMeterDateDe(rem.nextDateIso)} • ${MeterReminderMath.formatReminderRhythm(rem)}" +
+                                                if (rem.note.isNotBlank()) " • ${rem.note}" else "",
+                                            color = AccentSteel,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    CompactButton("📸") {
+                                        pendingMeterCapture = MeterCaptureRequest(
+                                            meterType = if (rem.meterType == "ALL") MeterType.STROM.id else rem.meterType,
+                                            reminderId = rem.id
+                                        )
+                                        activeTab = "Zähler"
+                                    }
+                                }
+                            }
+                        }
+                        if (visibleEvents.isEmpty() && visibleMeterRems.isEmpty() && filteredRemPersons.none { !it.birthdayIso.isNullOrBlank() }) {
                             item {
                                 Row(
                                     modifier = Modifier
@@ -4329,7 +4442,7 @@ fun KontaktChronikApp(
                                     )
                                     InfoHintIcon(
                                         title = "Erinnerungen",
-                                        text = "Tippe auf einen Kontakt, um eigene Termine, Jahrestage oder regelmäßige Erinnerungen hinzuzufügen."
+                                        text = "Tippe auf einen Kontakt für persönliche Termine oder wechsle zu „⚡ Zähler“, um wiederkehrende Zähler-Ablesungen zu planen."
                                     )
                                 }
                             }
@@ -4447,6 +4560,53 @@ fun KontaktChronikApp(
                 }
             }
 
+            "Zähler" -> {
+                MetersScreen(
+                    themeSpec = currentThemeSpec,
+                    readings = meterReadings,
+                    reminders = meterReminders,
+                    configs = meterConfigs,
+                    initialCaptureRequest = pendingMeterCapture,
+                    onConsumeCaptureRequest = { pendingMeterCapture = null },
+                    onUpsertReading = { r ->
+                        scope.launch {
+                            db.upsertMeterReading(r)
+                            syncStatus = "${MeterType.fromId(r.meterType).label}-Stand gespeichert"
+                        }
+                    },
+                    onDeleteReading = { r ->
+                        scope.launch {
+                            db.deleteMeterReading(r)
+                            syncStatus = "Zählerstand gelöscht"
+                        }
+                    },
+                    onUpsertReminder = { rem ->
+                        scope.launch {
+                            db.upsertMeterReminder(rem)
+                            MeterReminderNotifier.scheduleNextMeterAlarmAsync(context)
+                            RememberMeWidgetUpdater.updateAllAsync(context)
+                            syncStatus = "Ablese-Erinnerung gespeichert"
+                        }
+                    },
+                    onDeleteReminder = { rem ->
+                        scope.launch {
+                            db.deleteMeterReminder(rem)
+                            MeterReminderNotifier.scheduleNextMeterAlarmAsync(context)
+                            RememberMeWidgetUpdater.updateAllAsync(context)
+                            syncStatus = "Ablese-Erinnerung gelöscht"
+                        }
+                    },
+                    onSaveConfigs = { cfg ->
+                        saveMeterConfigs(cfg)
+                        syncStatus = "Tarife & Zählerdaten gespeichert"
+                    },
+                    onConfirmDelete = { msg, act ->
+                        pendingConfirmMessage = msg
+                        pendingConfirmAction = act
+                    }
+                )
+            }
+
             "🎄 Wichteln" -> {
                 WichtelScreen(
                     groups = wichtelGroups,
@@ -4499,8 +4659,8 @@ fun KontaktChronikApp(
                     if (!isFilteringByLetterOrQuery) 0
                     else hiddenOverviewList.count { matchesPersonSearchAndLetter(it, tabSearchQuery, tabSelectedLetter) }
                 }
-                val timelineItems = remember(filteredOverview, persons, specialEvents, relations, showPastDates, overviewSortMode, congratulatedRecords) {
-                    buildOverviewTimelineItems(
+                val timelineItems = remember(filteredOverview, persons, specialEvents, relations, meterReminders, metersEnabled, showPastDates, overviewSortMode, congratulatedRecords, tabSearchQuery) {
+                    val baseItems = buildOverviewTimelineItems(
                         filteredPersons = filteredOverview,
                         allPersons = persons,
                         specialEvents = specialEvents,
@@ -4509,6 +4669,51 @@ fun KontaktChronikApp(
                         sortMode = overviewSortMode,
                         congratulatedMap = congratulatedRecords
                     )
+                    if (showPastDates || !metersEnabled || meterReminders.isEmpty()) {
+                        baseItems
+                    } else {
+                        val q = tabSearchQuery.trim().lowercase()
+                        val meterItems = meterReminders
+                            .filter { rem ->
+                                rem.enabled && (q.isBlank() ||
+                                    rem.title.lowercase().contains(q) ||
+                                    rem.note.lowercase().contains(q) ||
+                                    meterLabelForScope(rem.meterType).lowercase().contains(q) ||
+                                    "zähler".contains(q))
+                            }
+                            .map { rem ->
+                                val diff = MeterReminderMath.daysUntilReminder(rem)
+                                val pill = when {
+                                    diff < 0L -> "⚠️ Überf."
+                                    diff == 0L -> "🔔 Heute!"
+                                    diff == 1L -> "Morgen!"
+                                    else -> "in ${diff}T"
+                                }
+                                OverviewTimelineItem(
+                                    uniqueKey = "meter_rem_${rem.id}",
+                                    person = PersonEntity(id = -1000L - rem.id, name = rem.title, birthdayIso = null),
+                                    daysUntil = diff.coerceAtLeast(0L),
+                                    typePriority = 1,
+                                    pillText = pill,
+                                    isUrgent = diff <= 0L,
+                                    isSoon = diff in 1L..7L,
+                                    isRecurring = rem.isRecurring,
+                                    primaryLine = "${meterIconForScope(rem.meterType)} ${formatMeterDateDe(rem.nextDateIso)} • ${MeterReminderMath.formatReminderRhythm(rem)}",
+                                    secondaryLine = rem.note,
+                                    popupReason = rem.title,
+                                    meterReminder = rem
+                                )
+                            }
+                        if (overviewSortMode == "lastname") {
+                            baseItems + meterItems
+                        } else {
+                            (baseItems + meterItems).sortedWith(
+                                compareBy<OverviewTimelineItem> { it.daysUntil }
+                                    .thenBy { it.typePriority }
+                                    .thenBy { it.person.name.lowercase() }
+                            )
+                        }
+                    }
                 }
                 val nextUpcomingDays = remember(timelineItems, showPastDates) {
                     if (showPastDates) null
@@ -4638,6 +4843,83 @@ fun KontaktChronikApp(
                             }
                         }
                         items(timelineItems, key = { it.uniqueKey }) { entry ->
+                            val meterRem = entry.meterReminder
+                            if (meterRem != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(CardSlate, RoundedCornerShape(10.dp))
+                                        .border(if (entry.isUrgent) 1.5.dp else 1.dp, if (entry.isUrgent) Color(0xFFF59E0B) else BorderSlate, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { activeTab = "Zähler" }
+                                            .padding(end = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(meterIconForScope(meterRem.meterType), fontSize = 16.sp)
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = meterRem.title,
+                                                    color = TextPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                OverviewCountdownPill(
+                                                    pillText = entry.pillText,
+                                                    isUrgent = entry.isUrgent,
+                                                    isSoon = entry.isSoon,
+                                                    isRecurring = entry.isRecurring
+                                                )
+                                            }
+                                            Text(
+                                                text = entry.primaryLine,
+                                                color = if (entry.isUrgent) WarnAmber else TextSecondary,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (entry.secondaryLine.isNotBlank()) {
+                                                Text(
+                                                    text = entry.secondaryLine,
+                                                    color = TextMuted,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    CompactButton("📸") {
+                                        pendingMeterCapture = MeterCaptureRequest(
+                                            meterType = if (meterRem.meterType == "ALL") MeterType.STROM.id else meterRem.meterType,
+                                            reminderId = meterRem.id
+                                        )
+                                        activeTab = "Zähler"
+                                    }
+                                }
+                                return@items
+                            }
                             val person = entry.person
                             val personRelations = relations
                                 .filter { it.fromPersonId == person.id }
@@ -4812,9 +5094,11 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.82")
+                put("version", "1.0.83")
                 put("themeMode", appThemeMode)
                 put("treeEnabled", treeEnabled)
+                put("metersEnabled", metersEnabled)
+                put("meterConfigs", JSONObject(serializeMeterConfigsJson(meterConfigs)))
                 put("createdAt", dateStr)
                 put("dismissedMergePairs", JSONArray(dismissedMergePairs.toList()))
                 put("birthdayCongratulated", BirthdayCongratulationTracker.exportToJsonObject(context))
@@ -4875,6 +5159,48 @@ fun KontaktChronikApp(
                     )
                 }
                 put("specialEvents", evArr)
+                val mrArr = JSONArray()
+                meterReadings.forEach { mr ->
+                    val b64 = if (mr.photoPath.isNotBlank()) MeterPhotoStorage.readPhotoAsBase64(context, mr.photoPath) else ""
+                    mrArr.put(
+                        JSONObject().apply {
+                            put("id", mr.id)
+                            put("meterType", mr.meterType)
+                            put("value", mr.value)
+                            put("dateIso", mr.dateIso)
+                            put("timeHm", mr.timeHm)
+                            put("note", mr.note)
+                            put("remarks", JSONArray(parseRemarksJson(mr.remarksJson)))
+                            put("isMeterReset", mr.isMeterReset)
+                            put("photoBase64", b64)
+                            put("ocrRawText", mr.ocrRawText)
+                            put("createdAtEpochMs", mr.createdAtEpochMs)
+                        }
+                    )
+                }
+                put("meterReadings", mrArr)
+                val mremArr = JSONArray()
+                meterReminders.forEach { rem ->
+                    mremArr.put(
+                        JSONObject().apply {
+                            put("id", rem.id)
+                            put("title", rem.title)
+                            put("meterType", rem.meterType)
+                            put("nextDateIso", rem.nextDateIso)
+                            put("anchorDayOfMonth", rem.anchorDayOfMonth)
+                            put("isRecurring", rem.isRecurring)
+                            put("repeatCount", rem.repeatCount)
+                            put("repeatUnit", rem.repeatUnit)
+                            put("leadDays", rem.leadDays)
+                            put("reminderHour", rem.reminderHour)
+                            put("reminderMinute", rem.reminderMinute)
+                            put("note", rem.note)
+                            put("enabled", rem.enabled)
+                            put("lastCompletedIso", rem.lastCompletedIso ?: "")
+                        }
+                    )
+                }
+                put("meterReminders", mremArr)
             }
         }
 
@@ -4884,7 +5210,7 @@ fun KontaktChronikApp(
             if (!clean.startsWith("{")) throw IllegalArgumentException("Kein gültiges JSON-Backup (muss mit { beginnen).")
             val parsed = JSONObject(clean)
             val stateObj = parsed.optJSONObject("state") ?: parsed
-            val knownKeys = listOf("persons", "wichtelGroups", "wichtelHistory", "relations", "specialEvents", "birthdayGreetings")
+            val knownKeys = listOf("persons", "wichtelGroups", "wichtelHistory", "relations", "specialEvents", "birthdayGreetings", "meterReadings", "meterReminders", "meterConfigs")
             if (knownKeys.none { stateObj.has(it) }) {
                 throw IllegalArgumentException("Keine Remember-Me-Sicherungsdaten gefunden.")
             }
@@ -4894,6 +5220,8 @@ fun KontaktChronikApp(
             var restoredPersonsCount = 0
             var restoredRelsCount = 0
             var restoredEventsCount = 0
+            var restoredMeterReadingsCount = 0
+            var restoredMeterRemindersCount = 0
 
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 // 1. Kontakte (ohne Dubletten zu erzeugen)
@@ -5012,6 +5340,84 @@ fun KontaktChronikApp(
                         }
                     }
                 }
+
+                // 3b. Zählerstände (Strom, Gas, Wasser) inkl. Foto
+                val mrArr = stateObj.optJSONArray("meterReadings")
+                if (mrArr != null) {
+                    val existingMr = db.getAllMeterReadingsOnce().toMutableList()
+                    for (i in 0 until mrArr.length()) {
+                        val mo = mrArr.optJSONObject(i) ?: continue
+                        val mType = MeterType.fromId(mo.optString("meterType", "STROM")).id
+                        val valNum = mo.optDouble("value", Double.NaN)
+                        val dIso = mo.optString("dateIso", "").trim()
+                        if (!valNum.isFinite() || valNum < 0.0 || dIso.isBlank()) continue
+                        val duplicate = existingMr.any {
+                            it.meterType == mType && it.dateIso == dIso && kotlin.math.abs(it.value - valNum) < 0.0001
+                        }
+                        if (duplicate) continue
+                        val photoB64 = mo.optString("photoBase64", "").ifBlank { mo.optString("photoDataUrl", "") }
+                        val savedPhotoPath = if (photoB64.isNotBlank()) {
+                            MeterPhotoStorage.saveBase64ToPhotoFile(context, photoB64)
+                        } else ""
+                        val remArr = mo.optJSONArray("remarks")
+                        val remList = if (remArr != null) {
+                            (0 until remArr.length()).mapNotNull { idx -> remArr.optString(idx, "").trim().takeIf { it.isNotBlank() } }
+                        } else {
+                            parseRemarksJson(mo.optString("remarksJson", "[]"))
+                        }
+                        val noteStr = mo.optString("note", "")
+                        val newMr = MeterReadingEntity(
+                            meterType = mType,
+                            value = valNum,
+                            dateIso = dIso,
+                            timeHm = mo.optString("timeHm", ""),
+                            note = noteStr,
+                            remarksJson = serializeRemarksJson(remList),
+                            isMeterReset = mo.optBoolean("isMeterReset", false),
+                            photoPath = savedPhotoPath,
+                            ocrRawText = mo.optString("ocrRawText", ""),
+                            createdAtEpochMs = mo.optLong("createdAtEpochMs", System.currentTimeMillis())
+                        )
+                        val newId = db.upsertMeterReading(newMr)
+                        existingMr.add(newMr.copy(id = newId))
+                        restoredMeterReadingsCount++
+                    }
+                }
+
+                // 3c. Zähler-Ablese-Erinnerungen
+                val mremArr = stateObj.optJSONArray("meterReminders")
+                if (mremArr != null) {
+                    val existingMrem = db.getAllMeterRemindersOnce().toMutableList()
+                    for (i in 0 until mremArr.length()) {
+                        val ro = mremArr.optJSONObject(i) ?: continue
+                        val title = ro.optString("title", "").trim().ifBlank { "Zähler ablesen" }
+                        val mType = ro.optString("meterType", "ALL").trim().uppercase().ifBlank { "ALL" }
+                        val nextIso = ro.optString("nextDateIso", "").trim()
+                        if (nextIso.isBlank()) continue
+                        val duplicate = existingMrem.any {
+                            it.title.equals(title, ignoreCase = true) && it.meterType == mType && it.nextDateIso == nextIso
+                        }
+                        if (duplicate) continue
+                        val newRem = MeterReminderEntity(
+                            title = title,
+                            meterType = mType,
+                            nextDateIso = nextIso,
+                            anchorDayOfMonth = ro.optInt("anchorDayOfMonth", runCatching { LocalDate.parse(nextIso).dayOfMonth }.getOrDefault(1)).coerceIn(1, 31),
+                            isRecurring = ro.optBoolean("isRecurring", true),
+                            repeatCount = ro.optInt("repeatCount", 1).coerceAtLeast(1),
+                            repeatUnit = ro.optString("repeatUnit", "MONTHS").ifBlank { "MONTHS" },
+                            leadDays = ro.optInt("leadDays", 0).coerceAtLeast(0),
+                            reminderHour = ro.optInt("reminderHour", 9).coerceIn(0, 23),
+                            reminderMinute = ro.optInt("reminderMinute", 0).coerceIn(0, 59),
+                            note = ro.optString("note", ""),
+                            enabled = ro.optBoolean("enabled", true),
+                            lastCompletedIso = ro.optString("lastCompletedIso", "").trim().ifBlank { null }
+                        )
+                        val newId = db.upsertMeterReminder(newRem)
+                        existingMrem.add(newRem.copy(id = newId))
+                        restoredMeterRemindersCount++
+                    }
+                }
             }
 
             // 4. Versteckte Kontakte, Einstellungen, Wichtelrunden & Historie
@@ -5022,6 +5428,16 @@ fun KontaktChronikApp(
                 treeEnabled = restoredTree
                 appPrefs.edit().putBoolean("tree_enabled", restoredTree).apply()
             }
+            if (stateObj.has("metersEnabled")) {
+                val restoredMeters = stateObj.optBoolean("metersEnabled", metersEnabled)
+                metersEnabled = restoredMeters
+                appPrefs.edit().putBoolean("meters_enabled", restoredMeters).apply()
+            }
+            val mcObj = stateObj.optJSONObject("meterConfigs")
+            if (mcObj != null) {
+                saveMeterConfigs(parseMeterConfigsJson(mcObj.toString()))
+            }
+            MeterReminderNotifier.scheduleNextMeterAlarmAsync(context)
             if (stateObj.has("birthdayPopupEnabled")) {
                 val restoredPopup = stateObj.optBoolean("birthdayPopupEnabled", true)
                 birthdayPopupEnabled = restoredPopup
@@ -5100,7 +5516,7 @@ fun KontaktChronikApp(
                 RememberMeWidgetUpdater.updateAllAsync(context)
             }
 
-            "✅ Backup geladen: $restoredPersonsCount Kontakte, $restoredRelsCount Beziehungen, $restoredEventsCount Termine, $restoredWichtelCount Wichtelrunden"
+            "✅ Backup geladen: $restoredPersonsCount Kontakte, $restoredRelsCount Beziehungen, $restoredEventsCount Termine, $restoredMeterReadingsCount Zählerstände, $restoredMeterRemindersCount Ablese-Erinnerungen, $restoredWichtelCount Wichtelrunden"
         }
 
         val backupFilePickerLauncher = rememberLauncherForActivityResult(
@@ -5202,6 +5618,29 @@ fun KontaktChronikApp(
                             wichtelEnabled = false
                             if (activeTab == "🎄 Wichteln") activeTab = "Übersicht"
                             appPrefs.edit().putBoolean("wichtel_enabled", false).apply()
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = BorderSlate)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("⚡ Zählerstände", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CompactButton(if (metersEnabled) "✓ Ein" else "Ein") {
+                            metersEnabled = true
+                            appPrefs.edit().putBoolean("meters_enabled", true).apply()
+                            RememberMeWidgetUpdater.updateAllAsync(context)
+                        }
+                        CompactButton(if (!metersEnabled) "✓ Aus" else "Aus") {
+                            metersEnabled = false
+                            if (activeTab == "Zähler") activeTab = "Übersicht"
+                            appPrefs.edit().putBoolean("meters_enabled", false).apply()
+                            RememberMeWidgetUpdater.updateAllAsync(context)
                         }
                     }
                 }
@@ -5466,7 +5905,7 @@ fun KontaktChronikApp(
                     Text("💾 Backup", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     InfoHintIcon(
                         title = "Backup & Wiederherstellung",
-                        text = "Sichert oder lädt alle Kontakte, Fotos, Beziehungen, Erinnerungen und Wichtelrunden als JSON-Datei."
+                        text = "Sichert oder lädt alle Kontakte, Fotos, Beziehungen, Erinnerungen, Zählerstände (inkl. Fotos) und Wichtelrunden als JSON-Datei."
                     )
                 }
                 OutlinedTextField(
@@ -5504,7 +5943,7 @@ fun KontaktChronikApp(
                                 putExtra(Intent.EXTRA_SUBJECT, "Remember Me – Sicherung vom $dateStr")
                                 putExtra(
                                     Intent.EXTRA_TEXT,
-                                    "Anbei die Remember Me Sicherungsdatei ($fileName) vom $dateStr (${persons.size} Kontakte, ${relations.size} Beziehungen, ${wichtelGroups.size} Wichtelrunden, ${wichtelHistory.size} Historie)."
+                                    "Anbei die Remember Me Sicherungsdatei ($fileName) vom $dateStr (${persons.size} Kontakte, ${relations.size} Beziehungen, ${meterReadings.size} Zählerstände, ${meterReminders.size} Ablese-Erinnerungen, ${wichtelGroups.size} Wichtelrunden, ${wichtelHistory.size} Historie)."
                                 )
                                 putExtra(Intent.EXTRA_STREAM, uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

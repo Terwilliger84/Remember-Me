@@ -28,6 +28,8 @@ import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import de.kontaktchronik.app.meters.MeterReadingEntity
+import de.kontaktchronik.app.meters.MeterReminderEntity
 import de.kontaktchronik.app.model.ContactResolver
 import de.kontaktchronik.app.model.DirectMessageEntity
 import de.kontaktchronik.app.model.PersonEntity
@@ -94,6 +96,31 @@ interface KontaktChronikDao {
 
     @Query("DELETE FROM direct_messages WHERE personId = :personId")
     suspend fun deleteMessagesForPerson(personId: Long)
+
+    // Zählerstände (Strom, Gas, Wasser) & Ablese-Erinnerungen
+    @Query("SELECT * FROM meter_readings ORDER BY dateIso DESC, createdAtEpochMs DESC, id DESC")
+    fun observeAllMeterReadings(): Flow<List<MeterReadingEntity>>
+
+    @Query("SELECT * FROM meter_readings ORDER BY dateIso DESC, createdAtEpochMs DESC, id DESC")
+    suspend fun getAllMeterReadingsOnce(): List<MeterReadingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMeterReading(reading: MeterReadingEntity): Long
+
+    @Delete
+    suspend fun deleteMeterReading(reading: MeterReadingEntity)
+
+    @Query("SELECT * FROM meter_reminders ORDER BY nextDateIso ASC, id ASC")
+    fun observeAllMeterReminders(): Flow<List<MeterReminderEntity>>
+
+    @Query("SELECT * FROM meter_reminders ORDER BY nextDateIso ASC, id ASC")
+    suspend fun getAllMeterRemindersOnce(): List<MeterReminderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMeterReminder(reminder: MeterReminderEntity): Long
+
+    @Delete
+    suspend fun deleteMeterReminder(reminder: MeterReminderEntity)
 }
 
 enum class PhotoSyncMode {
@@ -106,9 +133,11 @@ enum class PhotoSyncMode {
         PersonEntity::class,
         RelationEntity::class,
         SpecialEventEntity::class,
-        DirectMessageEntity::class
+        DirectMessageEntity::class,
+        MeterReadingEntity::class,
+        MeterReminderEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -130,6 +159,48 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS meter_readings (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        meterType TEXT NOT NULL,
+                        value REAL NOT NULL,
+                        dateIso TEXT NOT NULL,
+                        timeHm TEXT NOT NULL,
+                        note TEXT NOT NULL,
+                        remarksJson TEXT NOT NULL,
+                        isMeterReset INTEGER NOT NULL,
+                        photoPath TEXT NOT NULL,
+                        ocrRawText TEXT NOT NULL,
+                        createdAtEpochMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS meter_reminders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        meterType TEXT NOT NULL,
+                        nextDateIso TEXT NOT NULL,
+                        anchorDayOfMonth INTEGER NOT NULL,
+                        isRecurring INTEGER NOT NULL,
+                        repeatCount INTEGER NOT NULL,
+                        repeatUnit TEXT NOT NULL,
+                        leadDays INTEGER NOT NULL,
+                        reminderHour INTEGER NOT NULL,
+                        reminderMinute INTEGER NOT NULL,
+                        note TEXT NOT NULL,
+                        enabled INTEGER NOT NULL,
+                        lastCompletedIso TEXT
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 Room.databaseBuilder(
@@ -137,7 +208,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "kontakt_chronik.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

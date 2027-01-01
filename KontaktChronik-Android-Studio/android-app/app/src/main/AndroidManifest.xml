@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
     <queries>
         <package android:name="com.whatsapp" />
         <package android:name="org.telegram.messenger" />
@@ -22,6 +26,9 @@
         <intent>
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
     </queries>
 
@@ -109,6 +116,11 @@
         <!-- Täglicher Alarm-Receiver für Geburtstags-Popup-Benachrichtigungen -->
         <receiver
             android:name=".reminders.BirthdayAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Alarm-Receiver für Zähler-Ablese-Erinnerungen -->
+        <receiver
+            android:name=".meters.MeterAlarmReceiver"
             android:exported="false" />
 
         <!-- FileProvider für den Versand von Sicherungsdateien per E-Mail -->
