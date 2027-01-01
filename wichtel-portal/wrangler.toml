@@ -6,3 +6,7 @@ compatibility_date = "2026-07-08"
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = true
+
+[[kv_namespaces]]
+binding = "BACKUP_KV"
+id = "f23d36d0d1014c9096cc3aee2232de46"

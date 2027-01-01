@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.86 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.87 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -1608,6 +1608,7 @@
           st.meterConfigs[k] = Object.assign({}, defs[k], st.meterConfigs[k] || {});
         });
       }
+      if (typeof st.cloudBackupKey !== "string") st.cloudBackupKey = "";
       return st;
     }
 
@@ -2685,7 +2686,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.86</div>
+          <div class="app-title">Remember Me v1.0.87</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -6985,6 +6986,40 @@
                 </div>
               </div>
 
+              <div style="display:flex; flex-direction:column; gap:6px; padding:8px 0; border-top:1px solid var(--border-slate);">
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span style="font-size:13px; font-weight:600; color:var(--text-primary);">☁️ Cloud-Backup (Backend)</span>
+                  ${infoHintBtn("cloud_backup_info", "Verschlüsseltes Backend-Backup", "Dein komplettes ZIP-Backup wird lokal mit AES-256-GCM (PBKDF2, 100.000 Runden) verschlüsselt und unter deinem Schlüssel auf dem Backend gespeichert (die letzten 5 Versionen). Ohne Schlüssel sind die Daten nicht lesbar – Android & Web sind voll kompatibel.")}
+                </div>
+                <div style="font-size:11px; color:var(--text-secondary);">Ende-zu-Ende verschlüsselt (AES-256) • bis zu 5 Versionen • geräteübergreifend (Android & Web).</div>
+                <div style="display:flex; gap:5px; align-items:center;">
+                  <input id="opt-cloud-backup-key" class="field-input" style="flex:1; font-family:monospace;" placeholder="Backup-Schlüssel (mind. 6 Zeichen)" value="${escapeHtml(state.cloudBackupKey || '')}" oninput="state.cloudBackupKey=this.value; cloudBackupLoadedForKey=''; saveState();" />
+                  <button class="compact-btn" onclick="state.cloudBackupKey=generateCloudBackupKeyJs(); cloudBackupLoadedForKey=''; cloudBackupList=[]; cloudBackupFeedback='🎲 Neuer Schlüssel erzeugt – bitte sicher aufbewahren!'; saveState(); renderModals();" title="Neuen Schlüssel erzeugen">🎲 Neu</button>
+                  <button class="compact-btn" onclick="copyCloudBackupKeyJs()" title="Schlüssel kopieren">📋</button>
+                </div>
+                <div class="btn-row">
+                  <button class="compact-btn primary" style="flex:1; text-align:center;" ${cloudBackupBusy ? "disabled" : ""} onclick="uploadCloudBackupJs()">${cloudBackupBusy ? "⏳ Bitte warten…" : "☁️ Auf Backend sichern"}</button>
+                  <button class="compact-btn" ${cloudBackupBusy ? "disabled" : ""} onclick="loadCloudBackupsJs(false)">🔄 Liste</button>
+                </div>
+                ${cloudBackupFeedback ? `<div style="font-size:11px; color:${cloudBackupFeedback.startsWith('✅') ? '#10B981' : (cloudBackupFeedback.startsWith('⚠️') ? '#D97706' : 'var(--text-secondary)')}; font-weight:600;">${escapeHtml(cloudBackupFeedback)}</div>` : ""}
+                ${cloudBackupList.length ? `
+                  <div style="display:flex; flex-direction:column; gap:5px; margin-top:2px;">
+                    ${cloudBackupList.map(item => `
+                      <div style="background:var(--bg-slate); border:1px solid var(--border-slate); border-radius:9px; padding:6px 8px; display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                        <div style="min-width:0; flex:1;">
+                          <div style="font-size:11px; font-weight:700; color:var(--text-primary);">${escapeHtml(formatCloudBackupDateDeJs(item.createdAt))} • ${escapeHtml(String(Math.max(1, Math.round((Number(item.sizeBytes) || 0) / 1024))))} KB</div>
+                          <div style="font-size:10px; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml([item.version ? `v${item.version}` : "", item.device || "", item.summary || ""].filter(Boolean).join(" • "))}</div>
+                        </div>
+                        <div class="btn-row" style="gap:4px; flex-shrink:0;">
+                          <button class="compact-btn primary" style="padding:3px 7px; font-size:10.5px;" ${cloudBackupBusy ? "disabled" : ""} onclick="restoreCloudBackupJs('${escapeHtml(item.id)}')">📥 Laden</button>
+                          <button class="compact-btn danger" style="padding:3px 7px; font-size:10.5px;" ${cloudBackupBusy ? "disabled" : ""} onclick="deleteCloudBackupJs('${escapeHtml(item.id)}')" title="Löschen">🗑️</button>
+                        </div>
+                      </div>
+                    `).join("")}
+                  </div>
+                ` : ""}
+              </div>
+
               <div class="modal-footer" style="justify-content:flex-end;">
                 <button class="compact-btn primary" onclick="showOptionsDialog=false; renderModals();">Schließen</button>
               </div>
@@ -8438,6 +8473,10 @@
     function openOptionsModal() {
       showOptionsDialog = true;
       renderModals();
+      const key = String((state && state.cloudBackupKey) || "").trim();
+      if (key.length >= 6 && cloudBackupLoadedForKey !== key && !cloudBackupBusy) {
+        loadCloudBackupsJs(true);
+      }
     }
 
     function setTreeEnabled(enabled) {
@@ -14201,11 +14240,302 @@
     // =========================================================================
     // Backup & Restore (.zip mit separaten Fotos + CSV, 100% .json-kompatibel)
     // =========================================================================
+    const CLOUD_BACKUP_API_BASE = "https://wichteln.kirchnerapp.workers.dev";
+    const CLOUD_BACKUP_MAGIC = [0x52, 0x4d, 0x42, 0x41, 0x4b, 0x31]; // "RMBAK1"
+    const CLOUD_BACKUP_PBKDF2_ITERS = 100000;
+    let cloudBackupList = [];
+    let cloudBackupBusy = false;
+    let cloudBackupFeedback = "";
+    let cloudBackupLoadedForKey = "";
+
+    function bytesToHexJs(bytes) {
+      return Array.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+        .map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    async function sha256HexJs(str) {
+      const enc = new TextEncoder().encode(String(str ?? ""));
+      const buf = await crypto.subtle.digest("SHA-256", enc);
+      return bytesToHexJs(new Uint8Array(buf));
+    }
+
+    function generateCloudBackupKeyJs() {
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const rnd = new Uint8Array(12);
+      crypto.getRandomValues(rnd);
+      const grp = (offset) => Array.from(rnd.slice(offset, offset + 4)).map(b => alphabet[b % alphabet.length]).join("");
+      return `RM-${grp(0)}-${grp(4)}-${grp(8)}`;
+    }
+
+    function normalizeCloudBackupKeyJs(rawKey) {
+      const clean = String(rawKey ?? "").trim();
+      if (clean.length < 6) {
+        throw new Error("Backup-Schlüssel muss mindestens 6 Zeichen lang sein.");
+      }
+      return clean;
+    }
+
+    async function deriveCloudBackupSecretsJs(rawKey) {
+      const normalized = normalizeCloudBackupKeyJs(rawKey);
+      const slotId = (await sha256HexJs(`RM_BACKUP_SLOT_V1:${normalized}`)).slice(0, 32);
+      const authToken = await sha256HexJs(`RM_BACKUP_AUTH_V1:${normalized}`);
+      const kdfPassword = await sha256HexJs(`RM_BACKUP_ENC_V1:${normalized}`);
+      return { slotId, authToken, kdfPassword };
+    }
+
+    async function deriveCloudAesKeyJs(kdfPassword, saltBytes, usages) {
+      const baseKey = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(kdfPassword),
+        { name: "PBKDF2" },
+        false,
+        ["deriveKey"]
+      );
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt: saltBytes, iterations: CLOUD_BACKUP_PBKDF2_ITERS, hash: "SHA-256" },
+        baseKey,
+        { name: "AES-GCM", length: 256 },
+        false,
+        usages
+      );
+    }
+
+    async function encryptBackupBytesJs(plainZipUint8, rawKey) {
+      const secrets = await deriveCloudBackupSecretsJs(rawKey);
+      const salt = new Uint8Array(16);
+      const iv = new Uint8Array(12);
+      crypto.getRandomValues(salt);
+      crypto.getRandomValues(iv);
+      const aesKey = await deriveCloudAesKeyJs(secrets.kdfPassword, salt, ["encrypt"]);
+      const cipherBuf = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv, tagLength: 128 },
+        aesKey,
+        plainZipUint8
+      );
+      const cipherBytes = new Uint8Array(cipherBuf);
+      const out = new Uint8Array(CLOUD_BACKUP_MAGIC.length + salt.length + iv.length + cipherBytes.length);
+      out.set(CLOUD_BACKUP_MAGIC, 0);
+      out.set(salt, CLOUD_BACKUP_MAGIC.length);
+      out.set(iv, CLOUD_BACKUP_MAGIC.length + salt.length);
+      out.set(cipherBytes, CLOUD_BACKUP_MAGIC.length + salt.length + iv.length);
+      return out;
+    }
+
+    async function decryptBackupBytesJs(encUint8, rawKey) {
+      const secrets = await deriveCloudBackupSecretsJs(rawKey);
+      const headerLen = CLOUD_BACKUP_MAGIC.length + 16 + 12;
+      const bytes = encUint8 instanceof Uint8Array ? encUint8 : new Uint8Array(encUint8);
+      if (bytes.length < headerLen + 16) {
+        throw new Error("Falscher Backup-Schlüssel oder beschädigte Datei.");
+      }
+      for (let i = 0; i < CLOUD_BACKUP_MAGIC.length; i++) {
+        if (bytes[i] !== CLOUD_BACKUP_MAGIC[i]) {
+          throw new Error("Falscher Backup-Schlüssel oder beschädigte Datei.");
+        }
+      }
+      const salt = bytes.slice(CLOUD_BACKUP_MAGIC.length, CLOUD_BACKUP_MAGIC.length + 16);
+      const iv = bytes.slice(CLOUD_BACKUP_MAGIC.length + 16, headerLen);
+      const cipherBytes = bytes.slice(headerLen);
+      const aesKey = await deriveCloudAesKeyJs(secrets.kdfPassword, salt, ["decrypt"]);
+      try {
+        const plainBuf = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv, tagLength: 128 },
+          aesKey,
+          cipherBytes
+        );
+        return new Uint8Array(plainBuf);
+      } catch (_) {
+        throw new Error("Falscher Backup-Schlüssel oder beschädigte Datei.");
+      }
+    }
+
+    function encodeUtf8Base64Js(str) {
+      const bytes = new TextEncoder().encode(String(str ?? ""));
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+
+    function formatCloudBackupDateDeJs(iso) {
+      try {
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return String(iso || "");
+        const p = (n) => String(n).padStart(2, "0");
+        return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+      } catch (_) {
+        return String(iso || "");
+      }
+    }
+
+    async function copyCloudBackupKeyJs() {
+      const key = String((state && state.cloudBackupKey) || "").trim();
+      if (!key) {
+        cloudBackupFeedback = "⚠️ Erst einen Backup-Schlüssel eingeben oder erzeugen.";
+        renderModals();
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(key);
+        cloudBackupFeedback = "✅ Backup-Schlüssel in Zwischenablage kopiert";
+      } catch (_) {
+        cloudBackupFeedback = "⚠️ Zwischenablage nicht verfügbar – bitte manuell markieren.";
+      }
+      renderModals();
+    }
+
+    async function loadCloudBackupsJs(silent = false) {
+      const key = String((state && state.cloudBackupKey) || "").trim();
+      if (key.length < 6) {
+        if (!silent) {
+          cloudBackupFeedback = "⚠️ Backup-Schlüssel muss mindestens 6 Zeichen lang sein.";
+          renderModals();
+        }
+        return;
+      }
+      cloudBackupBusy = true;
+      if (!silent) cloudBackupFeedback = "⏳ Lade Backend-Liste…";
+      renderModals();
+      try {
+        const secrets = await deriveCloudBackupSecretsJs(key);
+        const res = await fetch(`${CLOUD_BACKUP_API_BASE}/api/backup/${secrets.slotId}`, {
+          method: "GET",
+          headers: { "X-Backup-Auth": secrets.authToken }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.error || `Liste konnte nicht geladen werden (HTTP ${res.status})`);
+        }
+        cloudBackupList = Array.isArray(data.items) ? data.items : [];
+        cloudBackupLoadedForKey = key;
+        if (!silent) {
+          cloudBackupFeedback = cloudBackupList.length
+            ? `✅ ${cloudBackupList.length} Backend-Backup(s) gefunden.`
+            : "Noch keine Backend-Backups für diesen Schlüssel.";
+        }
+      } catch (err) {
+        cloudBackupFeedback = `⚠️ ${err.message || "Backend nicht erreichbar"}`;
+      } finally {
+        cloudBackupBusy = false;
+        renderModals();
+      }
+    }
+
+    async function uploadCloudBackupJs() {
+      const key = String((state && state.cloudBackupKey) || "").trim();
+      if (key.length < 6) {
+        cloudBackupFeedback = "⚠️ Backup-Schlüssel muss mindestens 6 Zeichen lang sein.";
+        renderModals();
+        return;
+      }
+      if (cloudBackupBusy) return;
+      cloudBackupBusy = true;
+      cloudBackupFeedback = "⏳ Erstelle & verschlüssele Backup…";
+      renderModals();
+      try {
+        const secrets = await deriveCloudBackupSecretsJs(key);
+        const payload = await buildBackupZipPayloadJs();
+        const encrypted = await encryptBackupBytesJs(payload.zipBytes, key);
+        const metaB64 = encodeUtf8Base64Js(JSON.stringify({
+          version: "1.0.87",
+          summary: payload.summary,
+          device: "Web"
+        }));
+        const res = await fetch(`${CLOUD_BACKUP_API_BASE}/api/backup/${secrets.slotId}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Backup-Auth": secrets.authToken,
+            "X-Backup-Meta": metaB64
+          },
+          body: encrypted
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || `Upload fehlgeschlagen (HTTP ${res.status})`);
+        }
+        const kb = Math.max(1, Math.round((data.item && data.item.sizeBytes ? data.item.sizeBytes : encrypted.length) / 1024));
+        cloudBackupFeedback = `✅ Backend-Backup gespeichert (${kb} KB)`;
+        addLog(`☁️ Verschlüsseltes Backend-Backup gespeichert (${kb} KB).`);
+        cloudBackupLoadedForKey = "";
+        saveState();
+        cloudBackupBusy = false;
+        await loadCloudBackupsJs(true);
+        return;
+      } catch (err) {
+        cloudBackupFeedback = `⚠️ ${err.message || "Upload fehlgeschlagen"}`;
+      } finally {
+        cloudBackupBusy = false;
+        renderModals();
+      }
+    }
+
+    async function restoreCloudBackupJs(backupId) {
+      const key = String((state && state.cloudBackupKey) || "").trim();
+      if (key.length < 6) {
+        cloudBackupFeedback = "⚠️ Backup-Schlüssel muss mindestens 6 Zeichen lang sein.";
+        renderModals();
+        return;
+      }
+      if (cloudBackupBusy) return;
+      cloudBackupBusy = true;
+      cloudBackupFeedback = "⏳ Lade & entschlüssle Backup…";
+      renderModals();
+      try {
+        const secrets = await deriveCloudBackupSecretsJs(key);
+        const res = await fetch(`${CLOUD_BACKUP_API_BASE}/api/backup/${secrets.slotId}/${encodeURIComponent(backupId)}`, {
+          method: "GET",
+          headers: { "X-Backup-Auth": secrets.authToken }
+        });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.error || `Download fehlgeschlagen (HTTP ${res.status})`);
+        }
+        const encBytes = new Uint8Array(await res.arrayBuffer());
+        const plainZip = await decryptBackupBytesJs(encBytes, key);
+        const ok = await restoreBackupFromBytesJs(plainZip, `Backend-Backup (${backupId})`);
+        if (ok) {
+          cloudBackupFeedback = "✅ Backend-Backup wiederhergestellt";
+        }
+      } catch (err) {
+        cloudBackupFeedback = `⚠️ ${err.message || "Wiederherstellung fehlgeschlagen"}`;
+      } finally {
+        cloudBackupBusy = false;
+        renderModals();
+      }
+    }
+
+    async function deleteCloudBackupJs(backupId) {
+      const key = String((state && state.cloudBackupKey) || "").trim();
+      if (key.length < 6 || cloudBackupBusy) return;
+      cloudBackupBusy = true;
+      renderModals();
+      try {
+        const secrets = await deriveCloudBackupSecretsJs(key);
+        const res = await fetch(`${CLOUD_BACKUP_API_BASE}/api/backup/${secrets.slotId}/${encodeURIComponent(backupId)}`, {
+          method: "DELETE",
+          headers: { "X-Backup-Auth": secrets.authToken }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || `Löschen fehlgeschlagen (HTTP ${res.status})`);
+        }
+        cloudBackupFeedback = "✅ Backend-Backup gelöscht.";
+        cloudBackupBusy = false;
+        await loadCloudBackupsJs(true);
+        return;
+      } catch (err) {
+        cloudBackupFeedback = `⚠️ ${err.message || "Löschen fehlgeschlagen"}`;
+      } finally {
+        cloudBackupBusy = false;
+        renderModals();
+      }
+    }
+
     async function copyBackupJsonToClipboard() {
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.86",
+        version: "1.0.87",
         createdAt: dateStr,
         state
       };
@@ -14218,7 +14548,7 @@
       }
     }
 
-    async function sendBackupViaEmail() {
+    async function buildBackupZipPayloadJs() {
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const fileName = `Remember-Me-Sicherung-${dateStr}.zip`;
       const zipEntries = [];
@@ -14255,7 +14585,7 @@
       const backupPayload = {
         app: "Remember Me",
         format: "remember-me-zip-v1",
-        version: "1.0.86",
+        version: "1.0.87",
         createdAt: dateStr,
         state: clonedState
       };
@@ -14269,6 +14599,12 @@
       orderedEntries.push(...zipEntries);
 
       const zipBytes = await buildZipUint8Array(orderedEntries);
+      const summary = `${state.persons.length} Kontakte, ${(state.meterReadings || []).length} Zähler, ${photoCount} Fotos`;
+      return { fileName, dateStr, zipBytes, photoCount, summary };
+    }
+
+    async function sendBackupViaEmail() {
+      const { fileName, dateStr, zipBytes, photoCount } = await buildBackupZipPayloadJs();
       const blob = new Blob([zipBytes], { type: "application/zip" });
 
       const url = URL.createObjectURL(blob);
@@ -14303,6 +14639,92 @@
       saveState();
     }
 
+    async function restoreBackupFromBytesJs(bytes, sourceLabel = "Datei") {
+      let jsonText = "";
+      const photoMap = new Map();
+      let isZip = false;
+
+      if (isZipBytesJs(bytes)) {
+        isZip = true;
+        const entries = await parseZipUint8Array(bytes);
+        const dec = new TextDecoder("utf-8");
+        let fallbackJson = "";
+        for (const [k, v] of entries.entries()) {
+          const kl = k.toLowerCase();
+          if (kl === "backup.json") jsonText = dec.decode(v);
+          else if (kl.endsWith(".json") && !fallbackJson) fallbackJson = dec.decode(v);
+          else if (kl.startsWith("photos/")) photoMap.set(kl, v);
+        }
+        if (!jsonText) jsonText = fallbackJson;
+        if (!jsonText) throw new Error("Keine backup.json im ZIP-Archiv gefunden.");
+      } else {
+        jsonText = decodeBytesWithFallbackJs(bytes);
+      }
+
+      const parsed = JSON.parse(jsonText);
+      const importedState = parsed.state || parsed;
+      if (importedState && (Array.isArray(importedState.persons) || Array.isArray(importedState.meterReadings) || Array.isArray(importedState.meterReminders))) {
+        const keepCloudKey = String((state && state.cloudBackupKey) || "");
+        state = ensureMeterStateDefaults(Object.assign({
+          ownPairingCode: state.ownPairingCode || ("KC-ME-" + Math.floor(1000 + Math.random() * 9000)),
+          nextId: 10,
+          persons: [],
+          relations: [],
+          specialEvents: [],
+          directMessages: [],
+          wichtelGroups: []
+        }, importedState));
+        if (!state.cloudBackupKey && keepCloudKey) state.cloudBackupKey = keepCloudKey;
+
+        const guessMime = (pf) => {
+          const l = pf.toLowerCase();
+          if (l.endsWith(".png")) return "image/png";
+          if (l.endsWith(".webp")) return "image/webp";
+          return "image/jpeg";
+        };
+
+        state.persons = (state.persons || []).map(p => {
+          const pf = sanitizeZipEntryPathJs(p.photoFile || "").toLowerCase();
+          if (pf && photoMap.has(pf)) {
+            const copy = Object.assign({}, p, { photoBase64: bytesToDataUrlJs(photoMap.get(pf), guessMime(pf)) });
+            delete copy.photoFile;
+            return copy;
+          }
+          return p;
+        });
+
+        state.meterReadings = (state.meterReadings || []).map(mr => {
+          const pf = sanitizeZipEntryPathJs(mr.photoFile || "").toLowerCase();
+          let dataUrl = "";
+          if (pf && photoMap.has(pf)) {
+            dataUrl = bytesToDataUrlJs(photoMap.get(pf), guessMime(pf));
+          } else {
+            const b64 = mr.photoBase64 || "";
+            dataUrl = mr.photoDataUrl || (b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : "");
+          }
+          const rems = allRemarksForMeterReadingJs(mr);
+          const mtId = getMeterTypeMeta(mr.meterType).id;
+          const feedInValue = (mtId === "STROM" && typeof mr.feedInValue === "number" && isFinite(mr.feedInValue) && mr.feedInValue >= 0) ? mr.feedInValue : null;
+          const copy = Object.assign({}, mr, {
+            photoDataUrl: dataUrl,
+            remarks: rems,
+            feedInValue,
+            plausibilityIgnored: Boolean(mr.plausibilityIgnored)
+          });
+          delete copy.photoFile;
+          return copy;
+        });
+
+        selectedTreeRootId = state.persons[0] ? state.persons[0].id : null;
+        showOptionsDialog = false;
+        addLog(`${isZip ? "📦 ZIP-" : "📄 JSON-"}Sicherung aus "${sourceLabel}" wiederhergestellt (${state.persons.length} Kontakte, ${state.meterReadings.length} Zählerstände, ${state.meterReminders.length} Erinnerungen, ${photoMap.size} Fotos aus Archiv).`);
+        saveState();
+        return true;
+      }
+      addLog("⚠️ Unbekanntes Backup-Format.");
+      return false;
+    }
+
     async function importBackupFile(event) {
       const file = event.target.files && event.target.files[0];
       event.target.value = "";
@@ -14310,86 +14732,7 @@
       try {
         const buf = await file.arrayBuffer();
         const bytes = new Uint8Array(buf);
-        let jsonText = "";
-        const photoMap = new Map();
-        let isZip = false;
-
-        if (isZipBytesJs(bytes)) {
-          isZip = true;
-          const entries = await parseZipUint8Array(bytes);
-          const dec = new TextDecoder("utf-8");
-          let fallbackJson = "";
-          for (const [k, v] of entries.entries()) {
-            const kl = k.toLowerCase();
-            if (kl === "backup.json") jsonText = dec.decode(v);
-            else if (kl.endsWith(".json") && !fallbackJson) fallbackJson = dec.decode(v);
-            else if (kl.startsWith("photos/")) photoMap.set(kl, v);
-          }
-          if (!jsonText) jsonText = fallbackJson;
-          if (!jsonText) throw new Error("Keine backup.json im ZIP-Archiv gefunden.");
-        } else {
-          jsonText = decodeBytesWithFallbackJs(bytes);
-        }
-
-        const parsed = JSON.parse(jsonText);
-        const importedState = parsed.state || parsed;
-        if (importedState && (Array.isArray(importedState.persons) || Array.isArray(importedState.meterReadings) || Array.isArray(importedState.meterReminders))) {
-          state = ensureMeterStateDefaults(Object.assign({
-            ownPairingCode: state.ownPairingCode || ("KC-ME-" + Math.floor(1000 + Math.random() * 9000)),
-            nextId: 10,
-            persons: [],
-            relations: [],
-            specialEvents: [],
-            directMessages: [],
-            wichtelGroups: []
-          }, importedState));
-
-          const guessMime = (pf) => {
-            const l = pf.toLowerCase();
-            if (l.endsWith(".png")) return "image/png";
-            if (l.endsWith(".webp")) return "image/webp";
-            return "image/jpeg";
-          };
-
-          state.persons = (state.persons || []).map(p => {
-            const pf = sanitizeZipEntryPathJs(p.photoFile || "").toLowerCase();
-            if (pf && photoMap.has(pf)) {
-              const copy = Object.assign({}, p, { photoBase64: bytesToDataUrlJs(photoMap.get(pf), guessMime(pf)) });
-              delete copy.photoFile;
-              return copy;
-            }
-            return p;
-          });
-
-          state.meterReadings = (state.meterReadings || []).map(mr => {
-            const pf = sanitizeZipEntryPathJs(mr.photoFile || "").toLowerCase();
-            let dataUrl = "";
-            if (pf && photoMap.has(pf)) {
-              dataUrl = bytesToDataUrlJs(photoMap.get(pf), guessMime(pf));
-            } else {
-              const b64 = mr.photoBase64 || "";
-              dataUrl = mr.photoDataUrl || (b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : "");
-            }
-            const rems = allRemarksForMeterReadingJs(mr);
-            const mtId = getMeterTypeMeta(mr.meterType).id;
-            const feedInValue = (mtId === "STROM" && typeof mr.feedInValue === "number" && isFinite(mr.feedInValue) && mr.feedInValue >= 0) ? mr.feedInValue : null;
-            const copy = Object.assign({}, mr, {
-              photoDataUrl: dataUrl,
-              remarks: rems,
-              feedInValue,
-              plausibilityIgnored: Boolean(mr.plausibilityIgnored)
-            });
-            delete copy.photoFile;
-            return copy;
-          });
-
-          selectedTreeRootId = state.persons[0] ? state.persons[0].id : null;
-          showOptionsDialog = false;
-          addLog(`${isZip ? "📦 ZIP-" : "📄 JSON-"}Sicherung aus "${file.name}" wiederhergestellt (${state.persons.length} Kontakte, ${state.meterReadings.length} Zählerstände, ${state.meterReminders.length} Erinnerungen, ${photoMap.size} Fotos aus Archiv).`);
-          saveState();
-        } else {
-          addLog("⚠️ Unbekanntes Backup-Format.");
-        }
+        await restoreBackupFromBytesJs(bytes, file.name);
       } catch (err) {
         addLog("⚠️ Fehler beim Laden der Sicherungsdatei: " + (err.message || String(err)));
       }
@@ -14407,7 +14750,7 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.86 gestartet.");
+    addLog("Remember Me v1.0.87 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
     checkDueMeterRemindersJs();

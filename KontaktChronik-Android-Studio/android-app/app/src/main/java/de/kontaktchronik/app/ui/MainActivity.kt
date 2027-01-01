@@ -75,6 +75,8 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import de.kontaktchronik.app.data.AppDatabase
 import de.kontaktchronik.app.data.BackupZipHelper
+import de.kontaktchronik.app.data.CloudBackupEntry
+import de.kontaktchronik.app.data.CloudBackupManager
 import de.kontaktchronik.app.data.ContactDeduplicator
 import de.kontaktchronik.app.data.ContactsSyncRepository
 import de.kontaktchronik.app.data.DeviceContactFullDetails
@@ -3759,7 +3761,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.86",
+                "Remember Me v1.0.87",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -5095,7 +5097,25 @@ fun KontaktChronikApp(
         var restoreJsonText by remember { mutableStateOf("") }
         var backupFeedback by remember { mutableStateOf("") }
         var isRestoringBackup by remember { mutableStateOf(false) }
+        var cloudBackupKey by remember { mutableStateOf(appPrefs.getString("cloud_backup_key", "").orEmpty()) }
+        var cloudBackups by remember { mutableStateOf<List<CloudBackupEntry>>(emptyList()) }
+        var cloudBackupBusy by remember { mutableStateOf(false) }
+        var cloudBackupFeedback by remember { mutableStateOf("") }
+        var cloudBackupLoadedOnce by remember { mutableStateOf(false) }
         val optionsScrollState = rememberScrollState()
+
+        LaunchedEffect(showOptionsDialog) {
+            if (showOptionsDialog && cloudBackupKey.trim().length >= 6 && !cloudBackupLoadedOnce) {
+                cloudBackupLoadedOnce = true
+                cloudBackupBusy = true
+                CloudBackupManager.listBackups(cloudBackupKey).onSuccess { list ->
+                    cloudBackups = list
+                }.onFailure { err ->
+                    cloudBackupFeedback = "⚠️ ${err.message ?: "Backend-Liste nicht erreichbar"}"
+                }
+                cloudBackupBusy = false
+            }
+        }
 
         fun buildBackupJsonObject(
             embedPhotosInline: Boolean = true,
@@ -5105,7 +5125,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.86")
+                put("version", "1.0.87")
                 if (!embedPhotosInline) {
                     put("format", "remember-me-zip-v1")
                 }
@@ -6130,6 +6150,237 @@ fun KontaktChronikApp(
                                     backupFeedback = "⚠️ Fehler: ${err.message ?: "Ungültige Backup-Datei"}"
                                     syncStatus = backupFeedback
                                 }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = BorderSlate)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("☁️ Cloud-Backup (Backend)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    InfoHintIcon(
+                        title = "Verschlüsseltes Backend-Backup",
+                        text = "Dein komplettes ZIP-Backup (inkl. Fotos & zaehlerstaende.csv) wird lokal auf dem Gerät mit AES-256-GCM (PBKDF2, 100.000 Runden) verschlüsselt und unter deinem Schlüssel auf dem Backend gespeichert (die letzten 5 Versionen). Ohne den Schlüssel sind die Daten nicht lesbar. Android & Web sind voll kompatibel."
+                    )
+                }
+                Text(
+                    text = "Ende-zu-Ende verschlüsselt (AES-256) • bis zu 5 Versionen • Android & Web.",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+                OutlinedTextField(
+                    value = cloudBackupKey,
+                    onValueChange = {
+                        cloudBackupKey = it
+                        cloudBackupLoadedOnce = false
+                        appPrefs.edit().putString("cloud_backup_key", it).apply()
+                    },
+                    label = { Text("Backup-Schlüssel (mind. 6 Zeichen)", maxLines = 1, softWrap = false) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactButton("🎲 Neu", modifier = Modifier.weight(1f)) {
+                        val gen = CloudBackupManager.generateReadableKey()
+                        cloudBackupKey = gen
+                        cloudBackups = emptyList()
+                        cloudBackupLoadedOnce = false
+                        appPrefs.edit().putString("cloud_backup_key", gen).apply()
+                        cloudBackupFeedback = "🎲 Neuer Schlüssel erzeugt – bitte sicher aufbewahren!"
+                    }
+                    CompactButton("📋 Kopieren", modifier = Modifier.weight(1f)) {
+                        if (cloudBackupKey.isBlank()) {
+                            cloudBackupFeedback = "⚠️ Erst einen Backup-Schlüssel eingeben oder erzeugen."
+                        } else {
+                            clipboardManager.setText(AnnotatedString(cloudBackupKey.trim()))
+                            cloudBackupFeedback = "✅ Backup-Schlüssel in Zwischenablage kopiert"
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactButton(
+                        label = if (cloudBackupBusy) "⏳ Bitte warten…" else "☁️ Auf Backend sichern",
+                        modifier = Modifier.weight(1.3f)
+                    ) {
+                        if (cloudBackupBusy || isRestoringBackup) return@CompactButton
+                        val key = cloudBackupKey.trim()
+                        if (key.length < 6) {
+                            cloudBackupFeedback = "⚠️ Backup-Schlüssel muss mindestens 6 Zeichen lang sein."
+                            return@CompactButton
+                        }
+                        cloudBackupBusy = true
+                        cloudBackupFeedback = "⏳ Erstelle & verschlüssele Backup…"
+                        scope.launch {
+                            val uploadResult = runCatching {
+                                val contactPhotos = mutableMapOf<String, ByteArray>()
+                                val meterPhotos = mutableMapOf<String, ByteArray>()
+                                val rootJson = buildBackupJsonObject(
+                                    embedPhotosInline = false,
+                                    contactPhotoCollector = contactPhotos,
+                                    meterPhotoCollector = meterPhotos
+                                )
+                                val metersCsv = MeterCsvExporter.buildGermanCsv(meterReadings, meterConfigs)
+                                val zipBytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    BackupZipHelper.writeBackupZipToBytes(
+                                        rootJson = rootJson,
+                                        contactPhotos = contactPhotos,
+                                        meterPhotos = meterPhotos,
+                                        metersCsvContent = metersCsv
+                                    )
+                                }
+                                val summary = "${persons.size} Kontakte, ${meterReadings.size} Zähler, ${contactPhotos.size + meterPhotos.size} Fotos"
+                                CloudBackupManager.uploadBackup(
+                                    rawKey = key,
+                                    zipBytes = zipBytes,
+                                    version = "1.0.87",
+                                    summary = summary,
+                                    device = "Android"
+                                ).getOrThrow()
+                            }
+                            uploadResult.onSuccess { saved ->
+                                val kb = (saved.sizeBytes / 1024L).coerceAtLeast(1L)
+                                cloudBackupFeedback = "✅ Backend-Backup gespeichert ($kb KB)"
+                                syncStatus = cloudBackupFeedback
+                                CloudBackupManager.listBackups(key).onSuccess { list ->
+                                    cloudBackups = list
+                                }
+                            }.onFailure { err ->
+                                cloudBackupFeedback = "⚠️ ${err.message ?: "Upload fehlgeschlagen"}"
+                                syncStatus = cloudBackupFeedback
+                            }
+                            cloudBackupBusy = false
+                        }
+                    }
+                    CompactButton(
+                        label = "🔄 Liste",
+                        modifier = Modifier.weight(0.7f)
+                    ) {
+                        if (cloudBackupBusy) return@CompactButton
+                        val key = cloudBackupKey.trim()
+                        if (key.length < 6) {
+                            cloudBackupFeedback = "⚠️ Backup-Schlüssel muss mindestens 6 Zeichen lang sein."
+                            return@CompactButton
+                        }
+                        cloudBackupBusy = true
+                        cloudBackupFeedback = "⏳ Lade Backend-Liste…"
+                        scope.launch {
+                            CloudBackupManager.listBackups(key).onSuccess { list ->
+                                cloudBackups = list
+                                cloudBackupLoadedOnce = true
+                                cloudBackupFeedback = if (list.isEmpty()) {
+                                    "Noch keine Backend-Backups für diesen Schlüssel."
+                                } else {
+                                    "✅ ${list.size} Backend-Backup(s) gefunden."
+                                }
+                            }.onFailure { err ->
+                                cloudBackupFeedback = "⚠️ ${err.message ?: "Liste konnte nicht geladen werden"}"
+                            }
+                            cloudBackupBusy = false
+                        }
+                    }
+                }
+
+                if (cloudBackupFeedback.isNotBlank()) {
+                    Text(
+                        text = cloudBackupFeedback,
+                        color = when {
+                            cloudBackupFeedback.startsWith("✅") -> TreeGreen
+                            cloudBackupFeedback.startsWith("⚠️") -> WarnAmber
+                            else -> TextSecondary
+                        },
+                        fontSize = 11.5.sp,
+                        softWrap = true
+                    )
+                }
+
+                cloudBackups.forEach { entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(BgSlate, RoundedCornerShape(9.dp))
+                            .border(1.dp, BorderSlate, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${CloudBackupManager.formatCloudBackupTimestampDe(entry.createdAt)} • ${(entry.sizeBytes / 1024L).coerceAtLeast(1L)} KB",
+                                color = TextPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sub = listOfNotNull(
+                                entry.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                                entry.device.takeIf { it.isNotBlank() },
+                                entry.summary.takeIf { it.isNotBlank() }
+                            ).joinToString(" • ")
+                            if (sub.isNotBlank()) {
+                                Text(
+                                    text = sub,
+                                    color = TextSecondary,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        CompactButton("📥 Laden") {
+                            if (cloudBackupBusy || isRestoringBackup) return@CompactButton
+                            val key = cloudBackupKey.trim()
+                            cloudBackupBusy = true
+                            isRestoringBackup = true
+                            cloudBackupFeedback = "⏳ Lade & entschlüssle Backup…"
+                            scope.launch {
+                                val res = runCatching {
+                                    val zipBytes = CloudBackupManager.downloadBackupZip(key, entry.id).getOrThrow()
+                                    val payload = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        BackupZipHelper.readBackupPayloadFromBytes(zipBytes)
+                                    }
+                                    restoreBackupFromJson(payload.jsonText, payload.photoFiles).getOrThrow()
+                                }
+                                isRestoringBackup = false
+                                cloudBackupBusy = false
+                                res.onSuccess { summary ->
+                                    syncStatus = summary
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        summary,
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                    showOptionsDialog = false
+                                }.onFailure { err ->
+                                    cloudBackupFeedback = "⚠️ ${err.message ?: "Wiederherstellung fehlgeschlagen"}"
+                                    syncStatus = cloudBackupFeedback
+                                }
+                            }
+                        }
+                        DangerActionButton("🗑️") {
+                            if (cloudBackupBusy) return@DangerActionButton
+                            val key = cloudBackupKey.trim()
+                            cloudBackupBusy = true
+                            scope.launch {
+                                CloudBackupManager.deleteBackup(key, entry.id).onSuccess {
+                                    cloudBackupFeedback = "✅ Backend-Backup gelöscht."
+                                    CloudBackupManager.listBackups(key).onSuccess { list ->
+                                        cloudBackups = list
+                                    }
+                                }.onFailure { err ->
+                                    cloudBackupFeedback = "⚠️ ${err.message ?: "Löschen fehlgeschlagen"}"
+                                }
+                                cloudBackupBusy = false
                             }
                         }
                     }

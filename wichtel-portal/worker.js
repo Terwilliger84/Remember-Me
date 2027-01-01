@@ -17,7 +17,7 @@ const VAPID_SUBJECT = "mailto:wichteln@kirchnerapp.de";
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-appwrite-project, x-appwrite-response-format, x-sdk-name, x-sdk-platform, x-sdk-language, x-sdk-version"
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Backup-Auth, X-Backup-Meta, x-appwrite-project, x-appwrite-response-format, x-sdk-name, x-sdk-platform, x-sdk-language, x-sdk-version"
 };
 
 function jsonResponse(obj, status = 200) {
@@ -486,6 +486,186 @@ async function handlePushEvent(request, env) {
   return jsonResponse({ ok: true, delivered: deliveredCount });
 }
 
+const BACKUP_MAX_BYTES = 20 * 1024 * 1024;
+const BACKUP_MAX_ITEMS = 5;
+const BACKUP_MAGIC = [0x52, 0x4d, 0x42, 0x41, 0x4b, 0x31]; // "RMBAK1"
+const SLOT_ID_RE = /^[0-9a-f]{32}$/;
+const AUTH_TOKEN_RE = /^[0-9a-f]{64}$/;
+const BACKUP_ID_RE = /^[0-9A-Za-z_-]{6,64}$/;
+
+function decodeBase64Utf8(b64) {
+  try {
+    const bin = atob(String(b64 || "").trim());
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch (_) {
+    return "";
+  }
+}
+
+function truncateMetaField(val, maxLen = 200) {
+  return String(val ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, maxLen);
+}
+
+function hasBackupMagic(bytes) {
+  if (!bytes || bytes.length < 50) return false;
+  for (let i = 0; i < BACKUP_MAGIC.length; i++) {
+    if (bytes[i] !== BACKUP_MAGIC[i]) return false;
+  }
+  return true;
+}
+
+function generateBackupId() {
+  const now = new Date();
+  const compact = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const rnd = crypto.getRandomValues(new Uint8Array(3));
+  const hex = Array.from(rnd).map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${compact}_${hex}`;
+}
+
+async function handleBackupRequest(request, env, url) {
+  if (!env.BACKUP_KV) {
+    return jsonResponse({ ok: false, error: "BACKUP_KV nicht konfiguriert" }, 500);
+  }
+
+  const parts = url.pathname.split("/").filter(Boolean); // ["api", "backup", slotId, backupId?]
+  if (parts.length < 3 || parts.length > 4) {
+    return jsonResponse({ ok: false, error: "Ungültiger Backup-Pfad" }, 400);
+  }
+
+  const slotId = String(parts[2] || "").trim().toLowerCase();
+  const backupId = parts.length === 4 ? String(parts[3] || "").trim() : "";
+  if (!SLOT_ID_RE.test(slotId)) {
+    return jsonResponse({ ok: false, error: "Ungültige Slot-ID" }, 400);
+  }
+  if (backupId && !BACKUP_ID_RE.test(backupId)) {
+    return jsonResponse({ ok: false, error: "Ungültige Backup-ID" }, 400);
+  }
+
+  const authToken = String(request.headers.get("X-Backup-Auth") || "").trim().toLowerCase();
+  if (!AUTH_TOKEN_RE.test(authToken)) {
+    return jsonResponse({ ok: false, error: "Fehlender oder ungültiger X-Backup-Auth Header" }, 401);
+  }
+
+  const authHash = await sha256HexAsync(authToken);
+  const idxKey = `bk_idx:${slotId}`;
+  const existingIdxRaw = await env.BACKUP_KV.get(idxKey, { type: "text" });
+  let existingIdx = null;
+  if (existingIdxRaw) {
+    try {
+      existingIdx = JSON.parse(existingIdxRaw);
+    } catch (_) {
+      existingIdx = null;
+    }
+  }
+
+  // GET /api/backup/:slotId -> Liste abrufen
+  if (!backupId && request.method === "GET") {
+    if (!existingIdx) {
+      return jsonResponse({ ok: true, items: [] });
+    }
+    if (existingIdx.authHash !== authHash) {
+      return jsonResponse({ ok: false, error: "Nicht autorisiert" }, 403);
+    }
+    return jsonResponse({ ok: true, items: Array.isArray(existingIdx.items) ? existingIdx.items : [] });
+  }
+
+  // POST /api/backup/:slotId -> Neues verschlüsseltes Backup speichern
+  if (!backupId && request.method === "POST") {
+    if (existingIdx && existingIdx.authHash !== authHash) {
+      return jsonResponse({ ok: false, error: "Nicht autorisiert" }, 403);
+    }
+
+    const bodyBuf = await request.arrayBuffer();
+    if (bodyBuf.byteLength > BACKUP_MAX_BYTES) {
+      return jsonResponse({ ok: false, error: "Backup ist zu groß (max. 20 MB)" }, 413);
+    }
+    if (bodyBuf.byteLength < 50) {
+      return jsonResponse({ ok: false, error: "Ungültiges Backup (zu klein)" }, 400);
+    }
+    const bodyBytes = new Uint8Array(bodyBuf);
+    if (!hasBackupMagic(bodyBytes)) {
+      return jsonResponse({ ok: false, error: "Ungültiges Backup-Format (RMBAK1 erwartet)" }, 400);
+    }
+
+    let meta = {};
+    const metaHeader = request.headers.get("X-Backup-Meta");
+    if (metaHeader) {
+      try {
+        meta = JSON.parse(decodeBase64Utf8(metaHeader)) || {};
+      } catch (_) {
+        meta = {};
+      }
+    }
+
+    const newId = generateBackupId();
+    const item = {
+      id: newId,
+      createdAt: new Date().toISOString(),
+      sizeBytes: bodyBuf.byteLength,
+      version: truncateMetaField(meta.version, 40),
+      summary: truncateMetaField(meta.summary, 200),
+      device: truncateMetaField(meta.device, 80)
+    };
+
+    await env.BACKUP_KV.put(`bk_blob:${slotId}:${newId}`, bodyBuf);
+
+    const prevItems = (existingIdx && Array.isArray(existingIdx.items)) ? existingIdx.items : [];
+    const merged = [item, ...prevItems.filter((x) => x && x.id !== newId)];
+    const kept = merged.slice(0, BACKUP_MAX_ITEMS);
+    const dropped = merged.slice(BACKUP_MAX_ITEMS);
+
+    for (const old of dropped) {
+      if (old && old.id && BACKUP_ID_RE.test(old.id)) {
+        await env.BACKUP_KV.delete(`bk_blob:${slotId}:${old.id}`);
+      }
+    }
+
+    await env.BACKUP_KV.put(idxKey, JSON.stringify({ authHash, items: kept }));
+    return jsonResponse({ ok: true, item, totalCount: kept.length });
+  }
+
+  // GET /api/backup/:slotId/:backupId -> Verschlüsseltes Backup laden
+  if (backupId && request.method === "GET") {
+    if (!existingIdx) {
+      return jsonResponse({ ok: false, error: "Backup nicht gefunden" }, 404);
+    }
+    if (existingIdx.authHash !== authHash) {
+      return jsonResponse({ ok: false, error: "Nicht autorisiert" }, 403);
+    }
+    const blob = await env.BACKUP_KV.get(`bk_blob:${slotId}:${backupId}`, { type: "arrayBuffer" });
+    if (!blob) {
+      return jsonResponse({ ok: false, error: "Backup-Datei nicht gefunden" }, 404);
+    }
+    return new Response(blob, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Cache-Control": "no-store",
+        ...CORS_HEADERS
+      }
+    });
+  }
+
+  // DELETE /api/backup/:slotId/:backupId -> Backup löschen
+  if (backupId && request.method === "DELETE") {
+    if (!existingIdx) {
+      return jsonResponse({ ok: false, error: "Backup nicht gefunden" }, 404);
+    }
+    if (existingIdx.authHash !== authHash) {
+      return jsonResponse({ ok: false, error: "Nicht autorisiert" }, 403);
+    }
+    await env.BACKUP_KV.delete(`bk_blob:${slotId}:${backupId}`);
+    const prevItems = Array.isArray(existingIdx.items) ? existingIdx.items : [];
+    const kept = prevItems.filter((x) => x && x.id !== backupId);
+    await env.BACKUP_KV.put(idxKey, JSON.stringify({ authHash, items: kept }));
+    return jsonResponse({ ok: true, remaining: kept.length });
+  }
+
+  return jsonResponse({ ok: false, error: "Methode nicht unterstützt" }, 405);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -505,6 +685,10 @@ export default {
     }
     if (url.pathname === "/api/push-event" && request.method === "POST") {
       return handlePushEvent(request, env);
+    }
+
+    if (url.pathname.startsWith("/api/backup/")) {
+      return handleBackupRequest(request, env, url);
     }
 
     // Appwrite REST Proxy unter /v1/*

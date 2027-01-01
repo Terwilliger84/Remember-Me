@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -38,14 +39,14 @@ object BackupZipHelper {
             (bytes[2] == 0x03.toByte() || bytes[2] == 0x05.toByte() || bytes[2] == 0x07.toByte())
     }
 
-    fun writeBackupZipFile(
-        targetFile: File,
+    private fun writeBackupZipToStream(
+        os: OutputStream,
         rootJson: JSONObject,
         contactPhotos: Map<String, ByteArray>,
         meterPhotos: Map<String, ByteArray>,
         metersCsvContent: String
     ) {
-        ZipOutputStream(FileOutputStream(targetFile)).use { zos ->
+        ZipOutputStream(os).use { zos ->
             zos.setLevel(Deflater.DEFAULT_COMPRESSION)
 
             // 1. backup.json (ohne Base64-Ballast, referenziert photos/...)
@@ -78,6 +79,29 @@ object BackupZipHelper {
                 }
             }
         }
+    }
+
+    fun writeBackupZipFile(
+        targetFile: File,
+        rootJson: JSONObject,
+        contactPhotos: Map<String, ByteArray>,
+        meterPhotos: Map<String, ByteArray>,
+        metersCsvContent: String
+    ) {
+        FileOutputStream(targetFile).use { fos ->
+            writeBackupZipToStream(fos, rootJson, contactPhotos, meterPhotos, metersCsvContent)
+        }
+    }
+
+    fun writeBackupZipToBytes(
+        rootJson: JSONObject,
+        contactPhotos: Map<String, ByteArray>,
+        meterPhotos: Map<String, ByteArray>,
+        metersCsvContent: String
+    ): ByteArray {
+        val baos = ByteArrayOutputStream()
+        writeBackupZipToStream(baos, rootJson, contactPhotos, meterPhotos, metersCsvContent)
+        return baos.toByteArray()
     }
 
     fun readBackupPayloadFromBytes(bytes: ByteArray): ExtractedBackupPayload {
