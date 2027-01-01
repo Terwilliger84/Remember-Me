@@ -376,7 +376,11 @@ data class MeterDeltaPoint(
     val days: Long,
     val dailyAvg: Double?,
     val isReset: Boolean,
-    val isAnomalyNegative: Boolean
+    val isAnomalyNegative: Boolean,
+    val feedInDelta: Double? = null,
+    val feedInDays: Long = 0L,
+    val feedInDailyAvg: Double? = null,
+    val isFeedInAnomalyNegative: Boolean = false
 )
 
 data class MeterMonthlyBucket(
@@ -384,7 +388,8 @@ data class MeterMonthlyBucket(
     val label: String,
     val consumption: Double,
     val estimatedCost: Double?,
-    val relatedReadings: List<MeterReadingEntity> = emptyList()
+    val relatedReadings: List<MeterReadingEntity> = emptyList(),
+    val feedIn: Double = 0.0
 )
 
 data class MeterSummaryStats(
@@ -423,11 +428,67 @@ object MeterAnalyticsEngine {
 
         val allPoints = mutableListOf<MeterDeltaPoint>()
         var prev: MeterReadingEntity? = null
+        var prevFeedIn: MeterReadingEntity? = null
         val monthlyRaw = linkedMapOf<YearMonth, Double>()
+        val monthlyFeedInRaw = linkedMapOf<YearMonth, Double>()
 
         for (r in sortedAll) {
             val prevReading = prev
             val isReset = readingHasResetFlag(r)
+            val curDate = runCatching { LocalDate.parse(r.dateIso) }.getOrNull()
+
+            if (isReset) {
+                prevFeedIn = null
+            }
+            var fiDelta: Double? = null
+            var fiDays = 0L
+            var fiDailyAvg: Double? = null
+            var fiAnomalyNeg = false
+            val curFiVal = r.feedInValue?.takeIf { meterType == MeterType.STROM && it.isFinite() && it >= 0.0 }
+            if (curFiVal != null) {
+                val pFi = prevFeedIn
+                val pFiVal = pFi?.feedInValue
+                if (pFi != null && pFiVal != null && !isReset) {
+                    val prevFiDate = runCatching { LocalDate.parse(pFi.dateIso) }.getOrNull()
+                    val fiRawDays = if (prevFiDate != null && curDate != null) {
+                        ChronoUnit.DAYS.between(prevFiDate, curDate)
+                    } else 0L
+                    val deltaFi = curFiVal - pFiVal
+                    if (deltaFi < -1e-9) {
+                        fiDelta = deltaFi
+                        fiDays = fiRawDays.coerceAtLeast(0L)
+                        fiDailyAvg = null
+                        fiAnomalyNeg = true
+                    } else {
+                        val safeFiDays = fiRawDays.coerceAtLeast(1L)
+                        val safeFiDelta = deltaFi.coerceAtLeast(0.0)
+                        fiDelta = safeFiDelta
+                        fiDays = fiRawDays.coerceAtLeast(0L)
+                        fiDailyAvg = safeFiDelta / safeFiDays.toDouble()
+                        if (prevFiDate != null && curDate != null && safeFiDelta > 0.0) {
+                            if (fiRawDays <= 0L) {
+                                val ym = YearMonth.from(curDate)
+                                monthlyFeedInRaw[ym] = (monthlyFeedInRaw[ym] ?: 0.0) + safeFiDelta
+                            } else {
+                                var cursor: LocalDate = prevFiDate
+                                while (cursor.isBefore(curDate)) {
+                                    val ym = YearMonth.from(cursor)
+                                    val nextMonthStart = ym.plusMonths(1).atDay(1)
+                                    val segEnd = if (nextMonthStart.isBefore(curDate)) nextMonthStart else curDate
+                                    val segDays = ChronoUnit.DAYS.between(cursor, segEnd)
+                                    if (segDays > 0L) {
+                                        val portion = safeFiDelta * (segDays.toDouble() / fiRawDays.toDouble())
+                                        monthlyFeedInRaw[ym] = (monthlyFeedInRaw[ym] ?: 0.0) + portion
+                                    }
+                                    cursor = segEnd
+                                }
+                            }
+                        }
+                    }
+                }
+                prevFeedIn = r
+            }
+
             if (prevReading == null || isReset) {
                 allPoints += MeterDeltaPoint(
                     reading = r,
@@ -435,11 +496,14 @@ object MeterAnalyticsEngine {
                     days = 0L,
                     dailyAvg = null,
                     isReset = isReset,
-                    isAnomalyNegative = false
+                    isAnomalyNegative = false,
+                    feedInDelta = fiDelta,
+                    feedInDays = fiDays,
+                    feedInDailyAvg = fiDailyAvg,
+                    isFeedInAnomalyNegative = fiAnomalyNeg
                 )
             } else {
                 val prevDate = runCatching { LocalDate.parse(prevReading.dateIso) }.getOrNull()
-                val curDate = runCatching { LocalDate.parse(r.dateIso) }.getOrNull()
                 val rawDays = if (prevDate != null && curDate != null) {
                     ChronoUnit.DAYS.between(prevDate, curDate)
                 } else 0L
@@ -451,7 +515,11 @@ object MeterAnalyticsEngine {
                         days = rawDays.coerceAtLeast(0L),
                         dailyAvg = null,
                         isReset = false,
-                        isAnomalyNegative = true
+                        isAnomalyNegative = true,
+                        feedInDelta = fiDelta,
+                        feedInDays = fiDays,
+                        feedInDailyAvg = fiDailyAvg,
+                        isFeedInAnomalyNegative = fiAnomalyNeg
                     )
                 } else {
                     val safeDays = rawDays.coerceAtLeast(1L)
@@ -463,7 +531,11 @@ object MeterAnalyticsEngine {
                         days = rawDays.coerceAtLeast(0L),
                         dailyAvg = daily,
                         isReset = false,
-                        isAnomalyNegative = false
+                        isAnomalyNegative = false,
+                        feedInDelta = fiDelta,
+                        feedInDays = fiDays,
+                        feedInDailyAvg = fiDailyAvg,
+                        isFeedInAnomalyNegative = fiAnomalyNeg
                     )
                     // Proportional auf Kalendermonate aufteilen
                     if (prevDate != null && curDate != null && safeDelta > 0.0) {
@@ -546,29 +618,32 @@ object MeterAnalyticsEngine {
         val latestFeedIn = sortedAll.lastOrNull { it.feedInValue != null }
 
         val cutoffYm = cutoffDate?.let { YearMonth.from(it) }
-        val buckets = monthlyRaw.entries
-            .filter { (ym, _) -> cutoffYm == null || !ym.isBefore(cutoffYm) }
-            .sortedBy { it.key }
-            .map { (ym, value) ->
-                val shortMonth = ym.month.getDisplayName(TextStyle.SHORT, Locale.GERMAN)
-                    .trimEnd('.')
-                val yy = (ym.year % 100).toString().padStart(2, '0')
-                val ymStr = ym.toString()
-                val inMonth = sortedAll.filter { it.dateIso.startsWith(ymStr) }
-                val related = if (inMonth.isNotEmpty()) {
-                    inMonth
-                } else {
-                    val after = sortedAll.firstOrNull { it.dateIso > "$ymStr-31" }
-                    listOfNotNull(after ?: sortedAll.lastOrNull())
-                }
-                MeterMonthlyBucket(
-                    yearMonth = ymStr,
-                    label = "$shortMonth $yy",
-                    consumption = value,
-                    estimatedCost = price?.let { value * it },
-                    relatedReadings = related
-                )
+        val allYearMonths = (monthlyRaw.keys + monthlyFeedInRaw.keys)
+            .filter { ym -> cutoffYm == null || !ym.isBefore(cutoffYm) }
+            .sorted()
+        val buckets = allYearMonths.map { ym ->
+            val value = monthlyRaw[ym] ?: 0.0
+            val feedInVal = monthlyFeedInRaw[ym] ?: 0.0
+            val shortMonth = ym.month.getDisplayName(TextStyle.SHORT, Locale.GERMAN)
+                .trimEnd('.')
+            val yy = (ym.year % 100).toString().padStart(2, '0')
+            val ymStr = ym.toString()
+            val inMonth = sortedAll.filter { it.dateIso.startsWith(ymStr) }
+            val related = if (inMonth.isNotEmpty()) {
+                inMonth
+            } else {
+                val after = sortedAll.firstOrNull { it.dateIso > "$ymStr-31" }
+                listOfNotNull(after ?: sortedAll.lastOrNull())
             }
+            MeterMonthlyBucket(
+                yearMonth = ymStr,
+                label = "$shortMonth $yy",
+                consumption = value,
+                estimatedCost = price?.let { value * it },
+                relatedReadings = related,
+                feedIn = feedInVal
+            )
+        }
 
         return MeterSummaryStats(
             meterType = meterType,

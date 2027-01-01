@@ -148,6 +148,56 @@ private fun MeterPhotoThumb(
 }
 
 @Composable
+private fun MeterChartLegendRow(
+    primaryColor: Color,
+    primaryLabel: String,
+    secondaryColor: Color,
+    secondaryLabel: String,
+    theme: AppThemeSpec
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(primaryColor, CircleShape)
+            )
+            Text(
+                text = primaryLabel,
+                color = theme.textSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(secondaryColor, CircleShape)
+            )
+            Text(
+                text = secondaryLabel,
+                color = theme.textSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
 private fun MeterSingleChart(
     stats: MeterSummaryStats,
     config: MeterConfig,
@@ -158,6 +208,8 @@ private fun MeterSingleChart(
 ) {
     val meterType = stats.meterType
     val accent = Color(meterType.colorHex)
+    val feedInColor = Color(0xFF10B981)
+    val feedInTextColor = if (theme.isLight) Color(0xFF059669) else Color(0xFF34D399)
     val unit = config.effectiveUnit()
     val price = config.pricePerUnit?.takeIf { it.isFinite() && it >= 0.0 }
     var selectedIdx by remember(meterType, chartMode, stats.points.size, stats.monthlyBuckets.size) {
@@ -167,6 +219,7 @@ private fun MeterSingleChart(
     val chartHeight = if (compact) 145.dp else 195.dp
     val gridColor = theme.borderSlate.copy(alpha = 0.65f)
     val labelColorArgb = theme.textMuted.toArgb()
+    val feedInLabelColorArgb = feedInTextColor.toArgb()
 
     if (chartMode == "CONSUMPTION") {
         val buckets = stats.monthlyBuckets
@@ -193,7 +246,11 @@ private fun MeterSingleChart(
             }
             return
         }
-        val maxVal = max(buckets.maxOf { it.consumption }, 0.01) * 1.15
+        val hasFeedInSeries = meterType == MeterType.STROM && buckets.any { it.feedIn > 1e-9 }
+        val maxVal = max(
+            buckets.maxOf { max(it.consumption, if (hasFeedInSeries) it.feedIn else 0.0) },
+            0.01
+        ) * 1.15
         val clampedIdx = selectedIdx?.takeIf { it in buckets.indices }
         val activeBucket = clampedIdx?.let { buckets[it] } ?: buckets.last()
         val bucketFeedIn = if (meterType == MeterType.STROM) {
@@ -234,10 +291,18 @@ private fun MeterSingleChart(
                         }
                     }
                 }
-                if (bucketFeedIn != null) {
+                if (meterType == MeterType.STROM && activeBucket.feedIn > 1e-9) {
                     Text(
-                        text = "☀️ Rückspeisung: ${formatMeterNumberDe(bucketFeedIn, 2)} $unit",
-                        color = Color(0xFF059669),
+                        text = "☀️ Rückspeisung: ${formatMeterNumberDe(activeBucket.feedIn, 1)} $unit" +
+                            (bucketFeedIn?.let { " • Stand: ${formatMeterNumberDe(it, 2)} $unit" } ?: ""),
+                        color = feedInTextColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else if (bucketFeedIn != null) {
+                    Text(
+                        text = "☀️ Rückspeisung (Stand): ${formatMeterNumberDe(bucketFeedIn, 2)} $unit",
+                        color = feedInTextColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -263,13 +328,23 @@ private fun MeterSingleChart(
                 }
             }
 
+            if (hasFeedInSeries) {
+                MeterChartLegendRow(
+                    primaryColor = accent,
+                    primaryLabel = "Verbrauch",
+                    secondaryColor = feedInColor,
+                    secondaryLabel = "Rückspeisung",
+                    theme = theme
+                )
+            }
+
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(chartHeight)
                     .pointerInput(buckets) {
                         detectTapGestures { offset ->
-                            val padLeft = 48f
+                            val padLeft = 52f
                             val padRight = 14f
                             val plotW = (size.width - padLeft - padRight).coerceAtLeast(1f)
                             val relX = (offset.x - padLeft).coerceIn(0f, plotW)
@@ -310,39 +385,103 @@ private fun MeterSingleChart(
                 }
 
                 val slotW = plotW / buckets.size.toFloat()
-                val barW = (slotW * 0.62f).coerceIn(10f, 54f)
                 val labelStep = max(1, (buckets.size + 4) / 5)
 
-                buckets.forEachIndexed { idx, bucket ->
-                    val ratio = (bucket.consumption / maxVal).toFloat().coerceIn(0f, 1f)
-                    val barH = (plotH * ratio).coerceAtLeast(4f)
-                    val cx = padLeft + slotW * idx + slotW / 2f
-                    val x = cx - barW / 2f
-                    val y = padTop + plotH - barH
-                    val isSel = clampedIdx == idx
-                    drawRoundRect(
-                        color = if (isSel) accent else accent.copy(alpha = if (clampedIdx == null) 0.86f else 0.45f),
-                        topLeft = Offset(x, y),
-                        size = Size(barW, barH),
-                        cornerRadius = CornerRadius(6f, 6f)
-                    )
-                    if (isSel) {
+                if (!hasFeedInSeries) {
+                    val barW = (slotW * 0.62f).coerceIn(10f, 54f)
+                    buckets.forEachIndexed { idx, bucket ->
+                        val ratio = (bucket.consumption / maxVal).toFloat().coerceIn(0f, 1f)
+                        val barH = (plotH * ratio).coerceAtLeast(4f)
+                        val cx = padLeft + slotW * idx + slotW / 2f
+                        val x = cx - barW / 2f
+                        val y = padTop + plotH - barH
+                        val isSel = clampedIdx == idx
                         drawRoundRect(
-                            color = theme.textPrimary,
-                            topLeft = Offset(x - 1f, y - 1f),
-                            size = Size(barW + 2f, barH + 2f),
-                            cornerRadius = CornerRadius(7f, 7f),
-                            style = Stroke(width = 2f)
+                            color = if (isSel) accent else accent.copy(alpha = if (clampedIdx == null) 0.86f else 0.45f),
+                            topLeft = Offset(x, y),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(6f, 6f)
                         )
+                        if (isSel) {
+                            drawRoundRect(
+                                color = theme.textPrimary,
+                                topLeft = Offset(x - 1f, y - 1f),
+                                size = Size(barW + 2f, barH + 2f),
+                                cornerRadius = CornerRadius(7f, 7f),
+                                style = Stroke(width = 2f)
+                            )
+                        }
+                        if (idx == 0 || idx == buckets.lastIndex || idx % labelStep == 0) {
+                            textPaint.textAlign = android.graphics.Paint.Align.CENTER
+                            drawContext.canvas.nativeCanvas.drawText(
+                                bucket.label,
+                                cx,
+                                size.height - 6f,
+                                textPaint
+                            )
+                        }
                     }
-                    if (idx == 0 || idx == buckets.lastIndex || idx % labelStep == 0) {
-                        textPaint.textAlign = android.graphics.Paint.Align.CENTER
-                        drawContext.canvas.nativeCanvas.drawText(
-                            bucket.label,
-                            cx,
-                            size.height - 6f,
-                            textPaint
-                        )
+                } else {
+                    val gap = 4f
+                    val pairW = (slotW * 0.74f).coerceIn(16f, 64f)
+                    val subW = ((pairW - gap) / 2f).coerceAtLeast(6f)
+                    buckets.forEachIndexed { idx, bucket ->
+                        val cx = padLeft + slotW * idx + slotW / 2f
+                        val isSel = clampedIdx == idx
+
+                        if (bucket.consumption > 1e-9) {
+                            val ratio = (bucket.consumption / maxVal).toFloat().coerceIn(0f, 1f)
+                            val barH = (plotH * ratio).coerceAtLeast(4f)
+                            val xLeft = cx - gap / 2f - subW
+                            val y = padTop + plotH - barH
+                            drawRoundRect(
+                                color = if (isSel) accent else accent.copy(alpha = if (clampedIdx == null) 0.88f else 0.45f),
+                                topLeft = Offset(xLeft, y),
+                                size = Size(subW, barH),
+                                cornerRadius = CornerRadius(5f, 5f)
+                            )
+                            if (isSel) {
+                                drawRoundRect(
+                                    color = theme.textPrimary,
+                                    topLeft = Offset(xLeft - 1f, y - 1f),
+                                    size = Size(subW + 2f, barH + 2f),
+                                    cornerRadius = CornerRadius(6f, 6f),
+                                    style = Stroke(width = 1.8f)
+                                )
+                            }
+                        }
+
+                        if (bucket.feedIn > 1e-9) {
+                            val fiRatio = (bucket.feedIn / maxVal).toFloat().coerceIn(0f, 1f)
+                            val fiBarH = (plotH * fiRatio).coerceAtLeast(4f)
+                            val xRight = cx + gap / 2f
+                            val yFi = padTop + plotH - fiBarH
+                            drawRoundRect(
+                                color = if (isSel) feedInColor else feedInColor.copy(alpha = if (clampedIdx == null) 0.88f else 0.45f),
+                                topLeft = Offset(xRight, yFi),
+                                size = Size(subW, fiBarH),
+                                cornerRadius = CornerRadius(5f, 5f)
+                            )
+                            if (isSel) {
+                                drawRoundRect(
+                                    color = theme.textPrimary,
+                                    topLeft = Offset(xRight - 1f, yFi - 1f),
+                                    size = Size(subW + 2f, fiBarH + 2f),
+                                    cornerRadius = CornerRadius(6f, 6f),
+                                    style = Stroke(width = 1.8f)
+                                )
+                            }
+                        }
+
+                        if (idx == 0 || idx == buckets.lastIndex || idx % labelStep == 0) {
+                            textPaint.textAlign = android.graphics.Paint.Align.CENTER
+                            drawContext.canvas.nativeCanvas.drawText(
+                                bucket.label,
+                                cx,
+                                size.height - 6f,
+                                textPaint
+                            )
+                        }
                     }
                 }
             }
@@ -350,7 +489,10 @@ private fun MeterSingleChart(
     } else {
         // Linien-/Flächendiagramm für Zählerstand oder Ø/Tag
         val pts = if (chartMode == "DAILY") {
-            stats.points.filter { it.dailyAvg != null && !it.isReset && !it.isAnomalyNegative }
+            stats.points.filter {
+                (it.dailyAvg != null && !it.isReset && !it.isAnomalyNegative) ||
+                    (meterType == MeterType.STROM && it.feedInDailyAvg != null && !it.isReset && !it.isFeedInAnomalyNegative)
+            }
         } else {
             stats.points
         }
@@ -378,12 +520,45 @@ private fun MeterSingleChart(
             return
         }
 
-        val values = pts.map { if (chartMode == "DAILY") (it.dailyAvg ?: 0.0) else it.reading.value }
-        val rawMin = values.minOrNull() ?: 0.0
-        val rawMax = values.maxOrNull() ?: 1.0
-        val minVal = if (chartMode == "DAILY") 0.0 else (rawMin - max(1.0, (rawMax - rawMin) * 0.12)).coerceAtLeast(0.0)
-        val maxVal = if (abs(rawMax - minVal) < 1e-6) rawMax + 10.0 else rawMax + (rawMax - minVal) * 0.12
+        val hasFeedInSeries = if (chartMode == "DAILY") {
+            meterType == MeterType.STROM && pts.any { it.feedInDailyAvg != null && !it.isFeedInAnomalyNegative }
+        } else {
+            meterType == MeterType.STROM && pts.any { it.reading.feedInValue != null }
+        }
+        val useDualAxis = chartMode == "READING" && hasFeedInSeries
+
+        val primaryValues = if (chartMode == "DAILY") {
+            pts.mapNotNull { if (!it.isReset && !it.isAnomalyNegative) it.dailyAvg else null }
+        } else {
+            pts.map { it.reading.value }
+        }
+        val dailyFeedInValues = if (chartMode == "DAILY" && hasFeedInSeries) {
+            pts.mapNotNull { if (!it.isReset && !it.isFeedInAnomalyNegative) it.feedInDailyAvg else null }
+        } else {
+            emptyList()
+        }
+        val minVal: Double
+        val maxVal: Double
+        if (chartMode == "DAILY") {
+            val rawMax = (primaryValues + dailyFeedInValues).maxOrNull() ?: 0.0
+            minVal = 0.0
+            maxVal = if (rawMax < 1e-6) 10.0 else rawMax * 1.15
+        } else {
+            val rawMin = primaryValues.minOrNull() ?: 0.0
+            val rawMax = primaryValues.maxOrNull() ?: 1.0
+            minVal = (rawMin - max(1.0, (rawMax - rawMin) * 0.12)).coerceAtLeast(0.0)
+            maxVal = if (abs(rawMax - minVal) < 1e-6) rawMax + 10.0 else rawMax + (rawMax - minVal) * 0.12
+        }
         val span = (maxVal - minVal).coerceAtLeast(1e-6)
+
+        val readingFeedInValues = if (useDualAxis) pts.mapNotNull { it.reading.feedInValue } else emptyList()
+        val fiRawMin = readingFeedInValues.minOrNull() ?: 0.0
+        val fiRawMax = readingFeedInValues.maxOrNull() ?: 1.0
+        val fiMin = if (useDualAxis) (fiRawMin - max(1.0, (fiRawMax - fiRawMin) * 0.12)).coerceAtLeast(0.0) else 0.0
+        val fiMax = if (useDualAxis) {
+            if (abs(fiRawMax - fiMin) < 1e-6) fiRawMax + 10.0 else fiRawMax + (fiRawMax - fiMin) * 0.12
+        } else 1.0
+        val fiSpan = (fiMax - fiMin).coerceAtLeast(1e-6)
 
         val clampedIdx = selectedIdx?.takeIf { it in pts.indices }
         val activePt = clampedIdx?.let { pts[it] } ?: pts.last()
@@ -413,6 +588,8 @@ private fun MeterSingleChart(
                         val rightLabel = when {
                             chartMode == "DAILY" && activePt.dailyAvg != null ->
                                 "${formatMeterNumberDe(activePt.dailyAvg, 2)} $unit/Tag"
+                            chartMode == "DAILY" ->
+                                "–"
                             activePt.isReset ->
                                 "${formatMeterNumberDe(activePt.reading.value)} $unit (Wechsel)"
                             activePt.delta != null && !activePt.isAnomalyNegative ->
@@ -431,10 +608,32 @@ private fun MeterSingleChart(
                         onEditReading(activePt.reading)
                     }
                 }
-                if (meterType == MeterType.STROM && activePt.reading.feedInValue != null) {
+                if (chartMode == "DAILY" && meterType == MeterType.STROM) {
+                    if (activePt.feedInDailyAvg != null && !activePt.isFeedInAnomalyNegative) {
+                        val fiStandSuffix = activePt.reading.feedInValue?.let {
+                            " • Stand: ${formatMeterNumberDe(it, 2)} $unit"
+                        } ?: ""
+                        Text(
+                            text = "☀️ Rückspeisung: ${formatMeterNumberDe(activePt.feedInDailyAvg, 2)} $unit/Tag$fiStandSuffix",
+                            color = feedInTextColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else if (activePt.reading.feedInValue != null) {
+                        Text(
+                            text = "☀️ Rückspeisung: ${formatMeterNumberDe(activePt.reading.feedInValue, 2)} $unit",
+                            color = feedInTextColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else if (meterType == MeterType.STROM && activePt.reading.feedInValue != null) {
+                    val fiDeltaSuffix = if (activePt.feedInDelta != null && !activePt.isFeedInAnomalyNegative) {
+                        " (+${formatMeterNumberDe(activePt.feedInDelta, 1)})"
+                    } else ""
                     Text(
-                        text = "☀️ Rückspeisung: ${formatMeterNumberDe(activePt.reading.feedInValue, 2)} $unit",
-                        color = Color(0xFF059669),
+                        text = "☀️ Rückspeisung: ${formatMeterNumberDe(activePt.reading.feedInValue, 2)} $unit$fiDeltaSuffix",
+                        color = feedInTextColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -464,14 +663,24 @@ private fun MeterSingleChart(
                 }
             }
 
+            if (hasFeedInSeries) {
+                MeterChartLegendRow(
+                    primaryColor = accent,
+                    primaryLabel = if (chartMode == "DAILY") "Verbrauch/Tag" else "Bezug",
+                    secondaryColor = feedInColor,
+                    secondaryLabel = if (chartMode == "DAILY") "Rückspeisung/Tag" else "Rückspeisung (rechts)",
+                    theme = theme
+                )
+            }
+
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(chartHeight)
-                    .pointerInput(pts) {
+                    .pointerInput(pts, useDualAxis) {
                         detectTapGestures { offset ->
-                            val padLeft = 58f
-                            val padRight = 18f
+                            val padLeft = 62f
+                            val padRight = if (useDualAxis) 62f else 18f
                             val plotW = (size.width - padLeft - padRight).coerceAtLeast(1f)
                             if (pts.size == 1) {
                                 selectedIdx = 0
@@ -484,7 +693,7 @@ private fun MeterSingleChart(
                     }
             ) {
                 val padLeft = 62f
-                val padRight = 18f
+                val padRight = if (useDualAxis) 62f else 18f
                 val padTop = 18f
                 val padBottom = 34f
                 val plotW = (size.width - padLeft - padRight).coerceAtLeast(1f)
@@ -494,6 +703,12 @@ private fun MeterSingleChart(
                     color = labelColorArgb
                     textSize = 22f
                     isAntiAlias = true
+                }
+                val feedInPaint = android.graphics.Paint().apply {
+                    color = feedInLabelColorArgb
+                    textSize = 21f
+                    isAntiAlias = true
+                    textAlign = android.graphics.Paint.Align.LEFT
                 }
 
                 val gridSteps = 4
@@ -511,37 +726,61 @@ private fun MeterSingleChart(
                     val lbl = formatMeterNumberDe(v, if (span >= 50) 0 else 1)
                     textPaint.textAlign = android.graphics.Paint.Align.RIGHT
                     drawContext.canvas.nativeCanvas.drawText(lbl, padLeft - 8f, y + 7f, textPaint)
+
+                    if (useDualAxis) {
+                        val fv = fiMin + fiSpan * frac
+                        val flbl = formatMeterNumberDe(fv, if (fiSpan >= 50) 0 else 1)
+                        drawContext.canvas.nativeCanvas.drawText(flbl, size.width - padRight + 8f, y + 7f, feedInPaint)
+                    }
                 }
 
-                val coords = pts.mapIndexed { idx, pt ->
-                    val x = if (pts.size == 1) {
-                        padLeft + plotW / 2f
+                fun xForIndex(idx: Int): Float = if (pts.size == 1) {
+                    padLeft + plotW / 2f
+                } else {
+                    padLeft + (idx.toFloat() / (pts.size - 1).toFloat()) * plotW
+                }
+
+                // Selected vertical guideline
+                if (clampedIdx != null) {
+                    val selX = xForIndex(clampedIdx)
+                    drawLine(
+                        color = accent.copy(alpha = 0.5f),
+                        start = Offset(selX, padTop),
+                        end = Offset(selX, padTop + plotH),
+                        strokeWidth = 2f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
+                    )
+                }
+
+                // Primary series (Bezug / Verbrauch)
+                val primaryCoords = pts.mapIndexedNotNull { idx, pt ->
+                    val v = if (chartMode == "DAILY") {
+                        if (!pt.isReset && !pt.isAnomalyNegative) pt.dailyAvg else null
                     } else {
-                        padLeft + (idx.toFloat() / (pts.size - 1).toFloat()) * plotW
-                    }
-                    val v = if (chartMode == "DAILY") (pt.dailyAvg ?: 0.0) else pt.reading.value
+                        pt.reading.value
+                    } ?: return@mapIndexedNotNull null
                     val norm = ((v - minVal) / span).toFloat().coerceIn(0f, 1f)
                     val y = padTop + plotH * (1f - norm)
-                    Offset(x, y)
+                    Triple(idx, Offset(xForIndex(idx), y), pt)
                 }
 
-                if (coords.size >= 2) {
+                if (primaryCoords.size >= 2) {
                     val linePath = Path().apply {
-                        moveTo(coords.first().x, coords.first().y)
-                        for (i in 1 until coords.size) {
-                            lineTo(coords[i].x, coords[i].y)
+                        moveTo(primaryCoords.first().second.x, primaryCoords.first().second.y)
+                        for (i in 1 until primaryCoords.size) {
+                            lineTo(primaryCoords[i].second.x, primaryCoords[i].second.y)
                         }
                     }
                     val areaPath = Path().apply {
                         addPath(linePath)
-                        lineTo(coords.last().x, padTop + plotH)
-                        lineTo(coords.first().x, padTop + plotH)
+                        lineTo(primaryCoords.last().second.x, padTop + plotH)
+                        lineTo(primaryCoords.first().second.x, padTop + plotH)
                         close()
                     }
                     drawPath(
                         path = areaPath,
                         brush = Brush.verticalGradient(
-                            colors = listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.02f)),
+                            colors = listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.02f)),
                             startY = padTop,
                             endY = padTop + plotH
                         )
@@ -553,20 +792,56 @@ private fun MeterSingleChart(
                     )
                 }
 
-                val labelStep = max(1, (pts.size + 3) / 4)
-                coords.forEachIndexed { idx, pos ->
-                    val pt = pts[idx]
+                // Secondary series (Rückspeisung in Emerald Green)
+                val feedInCoords = if (hasFeedInSeries) {
+                    pts.mapIndexedNotNull { idx, pt ->
+                        val fv = if (chartMode == "DAILY") {
+                            if (!pt.isReset && !pt.isFeedInAnomalyNegative) pt.feedInDailyAvg else null
+                        } else {
+                            pt.reading.feedInValue
+                        } ?: return@mapIndexedNotNull null
+                        val norm = if (useDualAxis) {
+                            ((fv - fiMin) / fiSpan).toFloat().coerceIn(0f, 1f)
+                        } else {
+                            ((fv - minVal) / span).toFloat().coerceIn(0f, 1f)
+                        }
+                        val y = padTop + plotH * (1f - norm)
+                        Pair(idx, Offset(xForIndex(idx), y))
+                    }
+                } else emptyList()
+
+                if (feedInCoords.size >= 2) {
+                    val fiLinePath = Path().apply {
+                        moveTo(feedInCoords.first().second.x, feedInCoords.first().second.y)
+                        for (i in 1 until feedInCoords.size) {
+                            lineTo(feedInCoords[i].second.x, feedInCoords[i].second.y)
+                        }
+                    }
+                    val fiAreaPath = Path().apply {
+                        addPath(fiLinePath)
+                        lineTo(feedInCoords.last().second.x, padTop + plotH)
+                        lineTo(feedInCoords.first().second.x, padTop + plotH)
+                        close()
+                    }
+                    drawPath(
+                        path = fiAreaPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(feedInColor.copy(alpha = 0.16f), feedInColor.copy(alpha = 0.01f)),
+                            startY = padTop,
+                            endY = padTop + plotH
+                        )
+                    )
+                    drawPath(
+                        path = fiLinePath,
+                        color = feedInColor,
+                        style = Stroke(width = 4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+
+                // Primary dots
+                primaryCoords.forEach { (idx, pos, pt) ->
                     val hasRemarks = allRemarksForReading(pt.reading).isNotEmpty()
                     val isSel = clampedIdx == idx
-                    if (isSel) {
-                        drawLine(
-                            color = accent.copy(alpha = 0.5f),
-                            start = Offset(pos.x, padTop),
-                            end = Offset(pos.x, padTop + plotH),
-                            strokeWidth = 2f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
-                        )
-                    }
                     if (hasRemarks || pt.isReset) {
                         drawCircle(
                             color = Color(0xFFF59E0B),
@@ -585,12 +860,31 @@ private fun MeterSingleChart(
                         radius = if (isSel) 6f else 4f,
                         center = pos
                     )
+                }
 
+                // Feed-in dots
+                feedInCoords.forEach { (idx, pos) ->
+                    val isSel = clampedIdx == idx
+                    drawCircle(
+                        color = theme.cardSlate,
+                        radius = if (isSel) 7.5f else 5.2f,
+                        center = pos
+                    )
+                    drawCircle(
+                        color = feedInColor,
+                        radius = if (isSel) 5.5f else 3.8f,
+                        center = pos
+                    )
+                }
+
+                // X-axis date labels across all pts
+                val labelStep = max(1, (pts.size + 3) / 4)
+                pts.forEachIndexed { idx, pt ->
                     if (idx == 0 || idx == pts.lastIndex || idx % labelStep == 0) {
                         val dParts = pt.reading.dateIso.split("-")
                         val shortDate = if (dParts.size == 3) "${dParts[2]}.${dParts[1]}." else pt.reading.dateIso
                         textPaint.textAlign = android.graphics.Paint.Align.CENTER
-                        drawContext.canvas.nativeCanvas.drawText(shortDate, pos.x, size.height - 6f, textPaint)
+                        drawContext.canvas.nativeCanvas.drawText(shortDate, xForIndex(idx), size.height - 6f, textPaint)
                     }
                 }
             }

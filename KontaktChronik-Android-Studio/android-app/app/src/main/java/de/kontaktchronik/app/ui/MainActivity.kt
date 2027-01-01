@@ -3759,7 +3759,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.85",
+                "Remember Me v1.0.86",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -5105,7 +5105,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.85")
+                put("version", "1.0.86")
                 if (!embedPhotosInline) {
                     put("format", "remember-me-zip-v1")
                 }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.85 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.86 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -2685,7 +2685,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.85</div>
+          <div class="app-title">Remember Me v1.0.86</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -10777,23 +10777,75 @@
 
       const allPoints = [];
       let prev = null;
+      let prevFeedIn = null;
       const monthlyMap = new Map();
+      const monthlyFeedInMap = new Map();
 
       for (const r of sortedAll) {
         const val = Number(r.value);
         const isReset = readingHasResetFlagJs(r);
+
+        if (isReset) prevFeedIn = null;
+        let feedInDelta = null;
+        let feedInDays = 0;
+        let feedInDailyAvg = null;
+        let isFeedInAnomalyNegative = false;
+        const rawFi = (mt.id === "STROM" && typeof r.feedInValue === "number" && isFinite(r.feedInValue) && r.feedInValue >= 0) ? r.feedInValue : null;
+        if (rawFi !== null) {
+          if (prevFeedIn && typeof prevFeedIn.feedInValue === "number" && !isReset) {
+            const fiRawDays = diffDaysIsoJs(prevFeedIn.dateIso, r.dateIso);
+            const deltaFi = rawFi - prevFeedIn.feedInValue;
+            if (deltaFi < -1e-9) {
+              feedInDelta = deltaFi;
+              feedInDays = Math.max(0, fiRawDays);
+              feedInDailyAvg = null;
+              isFeedInAnomalyNegative = true;
+            } else {
+              const safeFiDays = Math.max(1, fiRawDays);
+              const safeFiDelta = Math.max(0, deltaFi);
+              feedInDelta = safeFiDelta;
+              feedInDays = Math.max(0, fiRawDays);
+              feedInDailyAvg = safeFiDelta / safeFiDays;
+              if (safeFiDelta > 0 && parseIsoUtcParts(prevFeedIn.dateIso) && parseIsoUtcParts(r.dateIso)) {
+                if (fiRawDays <= 0) {
+                  const ym = String(r.dateIso).slice(0, 7);
+                  monthlyFeedInMap.set(ym, (monthlyFeedInMap.get(ym) || 0) + safeFiDelta);
+                } else {
+                  let cursorIso = prevFeedIn.dateIso;
+                  let guard = 0;
+                  while (cursorIso < r.dateIso && guard < 240) {
+                    const cp = parseIsoUtcParts(cursorIso);
+                    const ym = `${cp.y}-${String(cp.m).padStart(2, "0")}`;
+                    const ny = cp.m === 12 ? cp.y + 1 : cp.y;
+                    const nm = cp.m === 12 ? 1 : cp.m + 1;
+                    const nextMonthStart = `${ny}-${String(nm).padStart(2, "0")}-01`;
+                    const segEnd = nextMonthStart < r.dateIso ? nextMonthStart : r.dateIso;
+                    const segDays = diffDaysIsoJs(cursorIso, segEnd);
+                    if (segDays > 0) {
+                      monthlyFeedInMap.set(ym, (monthlyFeedInMap.get(ym) || 0) + safeFiDelta * (segDays / fiRawDays));
+                    }
+                    cursorIso = segEnd;
+                    guard++;
+                  }
+                }
+              }
+            }
+          }
+          prevFeedIn = r;
+        }
+
         if (!prev || isReset) {
-          allPoints.push({ reading: r, delta: null, days: 0, dailyAvg: null, isReset, isAnomalyNegative: false });
+          allPoints.push({ reading: r, delta: null, days: 0, dailyAvg: null, isReset, isAnomalyNegative: false, feedInDelta, feedInDays, feedInDailyAvg, isFeedInAnomalyNegative });
         } else {
           const rawDays = diffDaysIsoJs(prev.dateIso, r.dateIso);
           const delta = val - Number(prev.value);
           if (delta < -1e-9) {
-            allPoints.push({ reading: r, delta, days: Math.max(0, rawDays), dailyAvg: null, isReset: false, isAnomalyNegative: true });
+            allPoints.push({ reading: r, delta, days: Math.max(0, rawDays), dailyAvg: null, isReset: false, isAnomalyNegative: true, feedInDelta, feedInDays, feedInDailyAvg, isFeedInAnomalyNegative });
           } else {
             const safeDays = Math.max(1, rawDays);
             const safeDelta = Math.max(0, delta);
             const dailyAvg = safeDelta / safeDays;
-            allPoints.push({ reading: r, delta: safeDelta, days: Math.max(0, rawDays), dailyAvg, isReset: false, isAnomalyNegative: false });
+            allPoints.push({ reading: r, delta: safeDelta, days: Math.max(0, rawDays), dailyAvg, isReset: false, isAnomalyNegative: false, feedInDelta, feedInDays, feedInDailyAvg, isFeedInAnomalyNegative });
 
             if (safeDelta > 0 && parseIsoUtcParts(prev.dateIso) && parseIsoUtcParts(r.dateIso)) {
               if (rawDays <= 0) {
@@ -10851,25 +10903,28 @@
       const latestFeedInReading = [...sortedAll].reverse().find(r => typeof r.feedInValue === "number" && isFinite(r.feedInValue) && r.feedInValue >= 0) || null;
       const monthShort = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
       const cutoffYm = cutoffDate ? cutoffDate.slice(0, 7) : null;
-      const monthlyBuckets = Array.from(monthlyMap.entries())
-        .filter(([ym]) => !cutoffYm || ym >= cutoffYm)
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([ym, consumption]) => {
-          const [yy, mm] = ym.split("-");
-          const inMonth = sortedAll.filter(r => String(r.dateIso || "").startsWith(ym));
-          let relatedReadings = inMonth;
-          if (!relatedReadings.length) {
-            const after = sortedAll.find(r => String(r.dateIso || "") > `${ym}-31`) || (sortedAll.length ? sortedAll[sortedAll.length - 1] : null);
-            relatedReadings = after ? [after] : [];
-          }
-          return {
-            yearMonth: ym,
-            label: `${monthShort[(parseInt(mm, 10) || 1) - 1]} ${yy.slice(-2)}`,
-            consumption,
-            estimatedCost: price !== null ? consumption * price : null,
-            relatedReadings
-          };
-        });
+      const allYms = Array.from(new Set([...monthlyMap.keys(), ...monthlyFeedInMap.keys()]))
+        .filter(ym => !cutoffYm || ym >= cutoffYm)
+        .sort((a, b) => a.localeCompare(b));
+      const monthlyBuckets = allYms.map(ym => {
+        const consumption = monthlyMap.get(ym) || 0;
+        const feedIn = monthlyFeedInMap.get(ym) || 0;
+        const [yy, mm] = ym.split("-");
+        const inMonth = sortedAll.filter(r => String(r.dateIso || "").startsWith(ym));
+        let relatedReadings = inMonth;
+        if (!relatedReadings.length) {
+          const after = sortedAll.find(r => String(r.dateIso || "") > `${ym}-31`) || (sortedAll.length ? sortedAll[sortedAll.length - 1] : null);
+          relatedReadings = after ? [after] : [];
+        }
+        return {
+          yearMonth: ym,
+          label: `${monthShort[(parseInt(mm, 10) || 1) - 1]} ${yy.slice(-2)}`,
+          consumption,
+          feedIn,
+          estimatedCost: price !== null ? consumption * price : null,
+          relatedReadings
+        };
+      });
 
       return {
         meterType: mt,
@@ -10895,10 +10950,21 @@
       };
     }
 
+    function renderMeterLegendHtml(primaryColor, primaryLabel, secondaryColor, secondaryLabel) {
+      return `
+        <div style="display:flex; align-items:center; gap:12px; font-size:10px; font-weight:600; color:var(--text-secondary); margin:0 0 4px 2px;">
+          <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:8px; height:8px; border-radius:50%; background:${primaryColor}; display:inline-block;"></span>${escapeHtml(primaryLabel)}</span>
+          <span style="display:inline-flex; align-items:center; gap:4px;"><span style="width:8px; height:8px; border-radius:50%; background:${secondaryColor}; display:inline-block;"></span>${escapeHtml(secondaryLabel)}</span>
+        </div>
+      `;
+    }
+
     function renderMeterSvgChartHtml(stats, mode, compact = false) {
       const mt = stats.meterType;
       const cfg = stats.config;
       const accent = mt.color;
+      const feedInColor = "#10B981";
+      const feedInTextColor = "#059669";
       const unit = cfg.unit;
       const W = 320;
       const H = compact ? 132 : 168;
@@ -10911,7 +10977,8 @@
             ${stats.readingCount === 0 ? `Noch keine ${escapeHtml(mt.label)}-Stände erfasst.` : "Mindestens 2 Stände für Monatsverbrauch nötig."}
           </div>`;
         }
-        const maxVal = Math.max(...buckets.map(b => b.consumption), 0.01) * 1.15;
+        const hasFeedInSeries = mt.id === "STROM" && buckets.some(b => (Number(b.feedIn) || 0) > 1e-9);
+        const maxVal = Math.max(...buckets.map(b => Math.max(b.consumption, hasFeedInSeries ? (Number(b.feedIn) || 0) : 0)), 0.01) * 1.15;
         let selIdx = meterChartSelectedIdx[selKey];
         if (typeof selIdx !== "number" || selIdx < 0 || selIdx >= buckets.length) selIdx = buckets.length - 1;
         const activeB = buckets[selIdx];
@@ -10920,7 +10987,6 @@
         const plotW = W - pL - pR;
         const plotH = H - pT - pB;
         const slotW = plotW / buckets.length;
-        const barW = Math.max(8, Math.min(34, slotW * 0.62));
         const lblStep = Math.max(1, Math.ceil(buckets.length / 5));
 
         let gridSvg = "";
@@ -10932,22 +10998,58 @@
           gridSvg += `<text x="${pL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="9">${escapeHtml(formatMeterNumberDeJs(v, maxVal >= 100 ? 0 : 1))}</text>`;
         }
         let barsSvg = "";
-        buckets.forEach((b, idx) => {
-          const ratio = Math.max(0, Math.min(1, b.consumption / maxVal));
-          const barH = Math.max(3, plotH * ratio);
-          const cx = pL + slotW * idx + slotW / 2;
-          const x = cx - barW / 2;
-          const y = pT + plotH - barH;
-          const isSel = idx === selIdx;
-          barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="${accent}" fill-opacity="${isSel ? '1' : '0.62'}" ${isSel ? 'stroke="var(--text-primary)" stroke-width="1.2"' : ''} style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${idx})" />`;
-          if (idx === 0 || idx === buckets.length - 1 || idx % lblStep === 0) {
-            barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--text-muted)" font-size="9">${escapeHtml(b.label)}</text>`;
-          }
-        });
+        if (!hasFeedInSeries) {
+          const barW = Math.max(8, Math.min(34, slotW * 0.62));
+          buckets.forEach((b, idx) => {
+            const ratio = Math.max(0, Math.min(1, b.consumption / maxVal));
+            const barH = Math.max(3, plotH * ratio);
+            const cx = pL + slotW * idx + slotW / 2;
+            const x = cx - barW / 2;
+            const y = pT + plotH - barH;
+            const isSel = idx === selIdx;
+            barsSvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="4" fill="${accent}" fill-opacity="${isSel ? '1' : '0.62'}" ${isSel ? 'stroke="var(--text-primary)" stroke-width="1.2"' : ''} style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${idx})" />`;
+            if (idx === 0 || idx === buckets.length - 1 || idx % lblStep === 0) {
+              barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--text-muted)" font-size="9">${escapeHtml(b.label)}</text>`;
+            }
+          });
+        } else {
+          const gap = 2;
+          const pairW = Math.max(12, Math.min(40, slotW * 0.74));
+          const subW = Math.max(4, (pairW - gap) / 2);
+          buckets.forEach((b, idx) => {
+            const cx = pL + slotW * idx + slotW / 2;
+            const isSel = idx === selIdx;
+            const fiVal = Number(b.feedIn) || 0;
+            barsSvg += `<rect x="${(pL + slotW * idx).toFixed(1)}" y="${pT}" width="${slotW.toFixed(1)}" height="${plotH.toFixed(1)}" fill="transparent" style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${idx})" />`;
+            if (b.consumption > 1e-9) {
+              const ratio = Math.max(0, Math.min(1, b.consumption / maxVal));
+              const barH = Math.max(3, plotH * ratio);
+              const xLeft = cx - gap / 2 - subW;
+              const y = pT + plotH - barH;
+              barsSvg += `<rect x="${xLeft.toFixed(1)}" y="${y.toFixed(1)}" width="${subW.toFixed(1)}" height="${barH.toFixed(1)}" rx="3" fill="${accent}" fill-opacity="${isSel ? '1' : '0.72'}" ${isSel ? 'stroke="var(--text-primary)" stroke-width="1.1"' : ''} style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${idx})" />`;
+            }
+            if (fiVal > 1e-9) {
+              const fiRatio = Math.max(0, Math.min(1, fiVal / maxVal));
+              const fiBarH = Math.max(3, plotH * fiRatio);
+              const xRight = cx + gap / 2;
+              const yFi = pT + plotH - fiBarH;
+              barsSvg += `<rect x="${xRight.toFixed(1)}" y="${yFi.toFixed(1)}" width="${subW.toFixed(1)}" height="${fiBarH.toFixed(1)}" rx="3" fill="${feedInColor}" fill-opacity="${isSel ? '1' : '0.72'}" ${isSel ? 'stroke="var(--text-primary)" stroke-width="1.1"' : ''} style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${idx})" />`;
+            }
+            if (idx === 0 || idx === buckets.length - 1 || idx % lblStep === 0) {
+              barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--text-muted)" font-size="9">${escapeHtml(b.label)}</text>`;
+            }
+          });
+        }
         const relList = Array.isArray(activeB.relatedReadings) ? activeB.relatedReadings : [];
         const bucketFeedIn = mt.id === "STROM"
           ? ([...relList].reverse().find(r => typeof r.feedInValue === "number" && isFinite(r.feedInValue)) || null)
           : null;
+        const activeFiVal = Number(activeB.feedIn) || 0;
+        const fiInfoHtml = mt.id === "STROM"
+          ? (activeFiVal > 1e-9
+              ? `<div style="font-size:10px; color:${feedInTextColor}; font-weight:600;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(activeFiVal, 1))} ${escapeHtml(unit)}${bucketFeedIn ? ` • Stand: ${escapeHtml(formatMeterNumberDeJs(bucketFeedIn.feedInValue, 2))} ${escapeHtml(unit)}` : ""}</div>`
+              : (bucketFeedIn ? `<div style="font-size:10px; color:${feedInTextColor}; font-weight:600;">☀️ Rückspeisung (Stand): ${escapeHtml(formatMeterNumberDeJs(bucketFeedIn.feedInValue, 2))} ${escapeHtml(unit)}</div>` : ""))
+          : "";
         return `
           <div style="background:var(--bg-slate); border-radius:8px; padding:5px 8px; margin-bottom:5px; font-size:11px; display:flex; flex-direction:column; gap:4px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
@@ -10957,19 +11059,23 @@
               </div>
               ${relList.length === 1 ? `<button class="compact-btn" style="padding:2px 7px; font-size:10px; flex-shrink:0;" onclick="openMeterReadingModal(${Number(relList[0].id)})">✏️ Ändern</button>` : ""}
             </div>
-            ${bucketFeedIn ? `<div style="font-size:10px; color:#059669; font-weight:600;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(bucketFeedIn.feedInValue, 2))} ${escapeHtml(unit)}</div>` : ""}
+            ${fiInfoHtml}
             ${relList.length > 1 ? `
               <div style="display:flex; flex-wrap:wrap; gap:4px;">
                 ${relList.map(rel => `<button class="compact-btn" style="padding:2px 6px; font-size:10px;" onclick="openMeterReadingModal(${Number(rel.id)})">✏️ ${escapeHtml(formatIsoToDdMmYyyy(rel.dateIso).slice(0, 5))}: ${escapeHtml(formatMeterNumberDeJs(rel.value, 1))}</button>`).join("")}
               </div>
             ` : ""}
           </div>
+          ${hasFeedInSeries ? renderMeterLegendHtml(accent, "Verbrauch", feedInColor, "Rückspeisung") : ""}
           <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;">${gridSvg}${barsSvg}</svg>
         `;
       }
 
       const pts = mode === "DAILY"
-        ? stats.points.filter(pt => pt.dailyAvg !== null && !pt.isReset && !pt.isAnomalyNegative)
+        ? stats.points.filter(pt =>
+            (pt.dailyAvg !== null && !pt.isReset && !pt.isAnomalyNegative) ||
+            (mt.id === "STROM" && pt.feedInDailyAvg !== null && !pt.isReset && !pt.isFeedInAnomalyNegative)
+          )
         : stats.points;
       if (!pts.length) {
         return `<div style="background:var(--bg-slate); border:1px solid var(--border-slate); border-radius:10px; padding:16px 10px; text-align:center; font-size:11.5px; color:var(--text-secondary);">
@@ -10977,25 +11083,53 @@
         </div>`;
       }
 
-      const vals = pts.map(pt => mode === "DAILY" ? pt.dailyAvg : Number(pt.reading.value));
-      const rawMin = Math.min(...vals);
-      const rawMax = Math.max(...vals);
-      const minVal = mode === "DAILY" ? 0 : Math.max(0, rawMin - Math.max(1, (rawMax - rawMin) * 0.12));
-      const maxVal = Math.abs(rawMax - minVal) < 1e-6 ? rawMax + 10 : rawMax + (rawMax - minVal) * 0.12;
+      const hasFeedInSeries = mode === "DAILY"
+        ? (mt.id === "STROM" && pts.some(pt => pt.feedInDailyAvg !== null && !pt.isFeedInAnomalyNegative))
+        : (mt.id === "STROM" && pts.some(pt => typeof pt.reading.feedInValue === "number" && isFinite(pt.reading.feedInValue)));
+      const useDualAxis = mode === "READING" && hasFeedInSeries;
+
+      const primaryVals = mode === "DAILY"
+        ? pts.filter(pt => pt.dailyAvg !== null && !pt.isReset && !pt.isAnomalyNegative).map(pt => pt.dailyAvg)
+        : pts.map(pt => Number(pt.reading.value));
+      const dailyFiVals = (mode === "DAILY" && hasFeedInSeries)
+        ? pts.filter(pt => pt.feedInDailyAvg !== null && !pt.isReset && !pt.isFeedInAnomalyNegative).map(pt => pt.feedInDailyAvg)
+        : [];
+      let minVal, maxVal;
+      if (mode === "DAILY") {
+        const allDaily = [...primaryVals, ...dailyFiVals];
+        const rawMax = allDaily.length ? Math.max(...allDaily) : 0;
+        minVal = 0;
+        maxVal = rawMax < 1e-6 ? 10 : rawMax * 1.15;
+      } else {
+        const rawMin = Math.min(...primaryVals);
+        const rawMax = Math.max(...primaryVals);
+        minVal = Math.max(0, rawMin - Math.max(1, (rawMax - rawMin) * 0.12));
+        maxVal = Math.abs(rawMax - minVal) < 1e-6 ? rawMax + 10 : rawMax + (rawMax - minVal) * 0.12;
+      }
       const span = Math.max(1e-6, maxVal - minVal);
+
+      const readingFiVals = useDualAxis
+        ? pts.filter(pt => typeof pt.reading.feedInValue === "number" && isFinite(pt.reading.feedInValue)).map(pt => pt.reading.feedInValue)
+        : [];
+      const fiRawMin = readingFiVals.length ? Math.min(...readingFiVals) : 0;
+      const fiRawMax = readingFiVals.length ? Math.max(...readingFiVals) : 1;
+      const fiMin = useDualAxis ? Math.max(0, fiRawMin - Math.max(1, (fiRawMax - fiRawMin) * 0.12)) : 0;
+      const fiMax = useDualAxis ? (Math.abs(fiRawMax - fiMin) < 1e-6 ? fiRawMax + 10 : fiRawMax + (fiRawMax - fiMin) * 0.12) : 1;
+      const fiSpan = Math.max(1e-6, fiMax - fiMin);
 
       let selIdx = meterChartSelectedIdx[selKey];
       if (typeof selIdx !== "number" || selIdx < 0 || selIdx >= pts.length) selIdx = pts.length - 1;
       const activePt = pts[selIdx];
       const activeRemarks = allRemarksForMeterReadingJs(activePt.reading);
       const activeLabel = mode === "DAILY"
-        ? `${formatMeterNumberDeJs(activePt.dailyAvg, 2)} ${unit}/Tag`
+        ? (activePt.dailyAvg !== null ? `${formatMeterNumberDeJs(activePt.dailyAvg, 2)} ${unit}/Tag` : "–")
         : `${formatMeterNumberDeJs(activePt.reading.value)} ${unit}${activePt.isReset ? " (Wechsel)" : (activePt.delta !== null && !activePt.isAnomalyNegative ? ` (+${formatMeterNumberDeJs(activePt.delta, 1)})` : "")}`;
 
-      const pL = 46, pR = 12, pT = 14, pB = 26;
+      const pL = 46, pR = useDualAxis ? 44 : 12, pT = 14, pB = 26;
       const plotW = W - pL - pR;
       const plotH = H - pT - pB;
       const lblStep = Math.max(1, Math.ceil(pts.length / 4));
+      const xForIdx = (idx) => pts.length === 1 ? pL + plotW / 2 : pL + (idx / (pts.length - 1)) * plotW;
 
       let gridSvg = "";
       for (let i = 0; i <= 4; i++) {
@@ -11004,41 +11138,101 @@
         const v = minVal + span * frac;
         gridSvg += `<line x1="${pL}" y1="${y.toFixed(1)}" x2="${W - pR}" y2="${y.toFixed(1)}" stroke="var(--border-slate)" stroke-width="1" ${i === 0 ? "" : 'stroke-dasharray="3,3"'} />`;
         gridSvg += `<text x="${pL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="9">${escapeHtml(formatMeterNumberDeJs(v, span >= 50 ? 0 : 1))}</text>`;
+        if (useDualAxis) {
+          const fv = fiMin + fiSpan * frac;
+          gridSvg += `<text x="${(W - pR + 4).toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="start" fill="${feedInColor}" font-size="8.5">${escapeHtml(formatMeterNumberDeJs(fv, fiSpan >= 50 ? 0 : 1))}</text>`;
+        }
       }
 
-      const coords = pts.map((pt, idx) => {
-        const x = pts.length === 1 ? pL + plotW / 2 : pL + (idx / (pts.length - 1)) * plotW;
-        const v = mode === "DAILY" ? pt.dailyAvg : Number(pt.reading.value);
+      const primaryCoords = [];
+      pts.forEach((pt, idx) => {
+        const v = mode === "DAILY"
+          ? ((pt.dailyAvg !== null && !pt.isReset && !pt.isAnomalyNegative) ? pt.dailyAvg : null)
+          : Number(pt.reading.value);
+        if (v === null || !isFinite(v)) return;
         const norm = Math.max(0, Math.min(1, (v - minVal) / span));
-        const y = pT + plotH * (1 - norm);
-        return { x, y, pt, idx };
+        primaryCoords.push({ x: xForIdx(idx), y: pT + plotH * (1 - norm), pt, idx });
       });
+
+      const feedInCoords = [];
+      if (hasFeedInSeries) {
+        pts.forEach((pt, idx) => {
+          const fv = mode === "DAILY"
+            ? ((pt.feedInDailyAvg !== null && !pt.isReset && !pt.isFeedInAnomalyNegative) ? pt.feedInDailyAvg : null)
+            : ((typeof pt.reading.feedInValue === "number" && isFinite(pt.reading.feedInValue)) ? pt.reading.feedInValue : null);
+          if (fv === null) return;
+          const norm = useDualAxis
+            ? Math.max(0, Math.min(1, (fv - fiMin) / fiSpan))
+            : Math.max(0, Math.min(1, (fv - minVal) / span));
+          feedInCoords.push({ x: xForIdx(idx), y: pT + plotH * (1 - norm), pt, idx });
+        });
+      }
+
       const gradId = `mgrad_${mt.id}_${mode}`;
+      const fiGradId = `mgrad_fi_${mt.id}_${mode}`;
+      let defsSvg = "";
       let lineSvg = "";
-      if (coords.length >= 2) {
-        const dLine = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-        const dArea = `${dLine} L${coords[coords.length - 1].x.toFixed(1)},${(pT + plotH).toFixed(1)} L${coords[0].x.toFixed(1)},${(pT + plotH).toFixed(1)} Z`;
-        lineSvg += `<defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${accent}" stop-opacity="0.30"/><stop offset="100%" stop-color="${accent}" stop-opacity="0.02"/></linearGradient></defs>`;
+      if (primaryCoords.length >= 2) {
+        const dLine = primaryCoords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+        const dArea = `${dLine} L${primaryCoords[primaryCoords.length - 1].x.toFixed(1)},${(pT + plotH).toFixed(1)} L${primaryCoords[0].x.toFixed(1)},${(pT + plotH).toFixed(1)} Z`;
+        defsSvg += `<linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${accent}" stop-opacity="0.28"/><stop offset="100%" stop-color="${accent}" stop-opacity="0.02"/></linearGradient>`;
         lineSvg += `<path d="${dArea}" fill="url(#${gradId})" />`;
         lineSvg += `<path d="${dLine}" fill="none" stroke="${accent}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />`;
       }
+      if (feedInCoords.length >= 2) {
+        const fiLine = feedInCoords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+        const fiArea = `${fiLine} L${feedInCoords[feedInCoords.length - 1].x.toFixed(1)},${(pT + plotH).toFixed(1)} L${feedInCoords[0].x.toFixed(1)},${(pT + plotH).toFixed(1)} Z`;
+        defsSvg += `<linearGradient id="${fiGradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${feedInColor}" stop-opacity="0.16"/><stop offset="100%" stop-color="${feedInColor}" stop-opacity="0.01"/></linearGradient>`;
+        lineSvg += `<path d="${fiArea}" fill="url(#${fiGradId})" />`;
+        lineSvg += `<path d="${fiLine}" fill="none" stroke="${feedInColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`;
+      }
+      if (defsSvg) lineSvg = `<defs>${defsSvg}</defs>` + lineSvg;
+
       let dotsSvg = "";
-      coords.forEach(c => {
+      const selX = xForIdx(selIdx);
+      dotsSvg += `<line x1="${selX.toFixed(1)}" y1="${pT}" x2="${selX.toFixed(1)}" y2="${pT + plotH}" stroke="${accent}" stroke-opacity="0.5" stroke-dasharray="3,3" />`;
+      primaryCoords.forEach(c => {
         const isSel = c.idx === selIdx;
         const hasRem = allRemarksForMeterReadingJs(c.pt.reading).length > 0;
-        if (isSel) {
-          dotsSvg += `<line x1="${c.x.toFixed(1)}" y1="${pT}" x2="${c.x.toFixed(1)}" y2="${pT + plotH}" stroke="${accent}" stroke-opacity="0.5" stroke-dasharray="3,3" />`;
-        }
         if (hasRem || c.pt.isReset) {
           dotsSvg += `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isSel ? 7.5 : 5.8}" fill="none" stroke="#F59E0B" stroke-width="1.6" />`;
         }
         dotsSvg += `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isSel ? 4.8 : 3.4}" fill="${c.pt.isAnomalyNegative ? '#DC2626' : accent}" stroke="var(--card-slate)" stroke-width="1.4" style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${c.idx})" />`;
-        if (c.idx === 0 || c.idx === coords.length - 1 || c.idx % lblStep === 0) {
-          const dp = String(c.pt.reading.dateIso || "").split("-");
-          const sDate = dp.length === 3 ? `${dp[2]}.${dp[1]}.` : c.pt.reading.dateIso;
-          dotsSvg += `<text x="${c.x.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--text-muted)" font-size="9">${escapeHtml(sDate)}</text>`;
+      });
+      feedInCoords.forEach(c => {
+        const isSel = c.idx === selIdx;
+        dotsSvg += `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isSel ? 4.6 : 3.2}" fill="${feedInColor}" stroke="var(--card-slate)" stroke-width="1.3" style="cursor:pointer;" onclick="selectMeterChartPoint('${selKey}', ${c.idx})" />`;
+      });
+      pts.forEach((pt, idx) => {
+        if (idx === 0 || idx === pts.length - 1 || idx % lblStep === 0) {
+          const dp = String(pt.reading.dateIso || "").split("-");
+          const sDate = dp.length === 3 ? `${dp[2]}.${dp[1]}.` : pt.reading.dateIso;
+          dotsSvg += `<text x="${xForIdx(idx).toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--text-muted)" font-size="9">${escapeHtml(sDate)}</text>`;
         }
       });
+
+      const activeFiHtml = (() => {
+        if (mt.id !== "STROM") return "";
+        if (mode === "DAILY") {
+          if (activePt.feedInDailyAvg !== null && !activePt.isFeedInAnomalyNegative) {
+            const standPart = (typeof activePt.reading.feedInValue === "number" && isFinite(activePt.reading.feedInValue))
+              ? ` • Stand: ${escapeHtml(formatMeterNumberDeJs(activePt.reading.feedInValue, 2))} ${escapeHtml(unit)}`
+              : "";
+            return `<div style="font-size:10px; color:${feedInTextColor}; font-weight:600; margin-top:2px;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(activePt.feedInDailyAvg, 2))} ${escapeHtml(unit)}/Tag${standPart}</div>`;
+          }
+          if (typeof activePt.reading.feedInValue === "number" && isFinite(activePt.reading.feedInValue)) {
+            return `<div style="font-size:10px; color:${feedInTextColor}; font-weight:600; margin-top:2px;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(activePt.reading.feedInValue, 2))} ${escapeHtml(unit)}</div>`;
+          }
+          return "";
+        }
+        if (typeof activePt.reading.feedInValue === "number" && isFinite(activePt.reading.feedInValue)) {
+          const fiDeltaPart = (activePt.feedInDelta !== null && !activePt.isFeedInAnomalyNegative)
+            ? ` (+${escapeHtml(formatMeterNumberDeJs(activePt.feedInDelta, 1))})`
+            : "";
+          return `<div style="font-size:10px; color:${feedInTextColor}; font-weight:600; margin-top:2px;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(activePt.reading.feedInValue, 2))} ${escapeHtml(unit)}${fiDeltaPart}</div>`;
+        }
+        return "";
+      })();
 
       return `
         <div style="background:var(--bg-slate); border-radius:8px; padding:5px 8px; margin-bottom:5px; font-size:11px; cursor:pointer;" onclick="openMeterReadingModal(${Number(activePt.reading.id)})">
@@ -11049,10 +11243,11 @@
             </div>
             <button class="compact-btn" style="padding:2px 7px; font-size:10px; flex-shrink:0;" onclick="event.stopPropagation(); openMeterReadingModal(${Number(activePt.reading.id)})">✏️ Ändern</button>
           </div>
-          ${mt.id === "STROM" && typeof activePt.reading.feedInValue === "number" && isFinite(activePt.reading.feedInValue) ? `<div style="font-size:10px; color:#059669; font-weight:600; margin-top:2px;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(activePt.reading.feedInValue, 2))} ${escapeHtml(unit)}</div>` : ""}
+          ${activeFiHtml}
           ${activePt.reading.plausibilityIgnored ? `<div style="font-size:10px; color:var(--text-muted); margin-top:2px;">🙈 Plausibilitätsprüfung ignoriert</div>` : ""}
           ${activeRemarks.length ? `<div style="font-size:10px; color:var(--text-muted); margin-top:2px;">📝 ${escapeHtml(activeRemarks.join(" • "))}</div>` : ""}
         </div>
+        ${hasFeedInSeries ? renderMeterLegendHtml(accent, mode === "DAILY" ? "Verbrauch/Tag" : "Bezug", feedInColor, mode === "DAILY" ? "Rückspeisung/Tag" : "Rückspeisung (rechts)") : ""}
         <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;">${gridSvg}${lineSvg}${dotsSvg}</svg>
       `;
     }
@@ -14010,7 +14205,7 @@
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.85",
+        version: "1.0.86",
         createdAt: dateStr,
         state
       };
@@ -14060,7 +14255,7 @@
       const backupPayload = {
         app: "Remember Me",
         format: "remember-me-zip-v1",
-        version: "1.0.85",
+        version: "1.0.86",
         createdAt: dateStr,
         state: clonedState
       };
@@ -14212,7 +14407,7 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.85 gestartet.");
+    addLog("Remember Me v1.0.86 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
     checkDueMeterRemindersJs();
