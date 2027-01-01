@@ -153,7 +153,8 @@ private fun MeterSingleChart(
     config: MeterConfig,
     chartMode: String, // "CONSUMPTION" | "READING" | "DAILY"
     theme: AppThemeSpec,
-    compact: Boolean = false
+    compact: Boolean = false,
+    onEditReading: (MeterReadingEntity) -> Unit = {}
 ) {
     val meterType = stats.meterType
     val accent = Color(meterType.colorHex)
@@ -195,29 +196,71 @@ private fun MeterSingleChart(
         val maxVal = max(buckets.maxOf { it.consumption }, 0.01) * 1.15
         val clampedIdx = selectedIdx?.takeIf { it in buckets.indices }
         val activeBucket = clampedIdx?.let { buckets[it] } ?: buckets.last()
+        val bucketFeedIn = if (meterType == MeterType.STROM) {
+            activeBucket.relatedReadings.lastOrNull { it.feedInValue != null }?.feedInValue
+        } else null
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(theme.bgSlate, RoundedCornerShape(8.dp))
                     .padding(horizontal = 9.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = "${if (clampedIdx != null) "Auswahl" else "Letzter Monat"}: ${activeBucket.label}",
-                    color = theme.textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "${formatMeterNumberDe(activeBucket.consumption, 1)} $unit" +
-                        (activeBucket.estimatedCost?.let { " • ${formatCurrencyDe(it)}" } ?: ""),
-                    color = accent,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${if (clampedIdx != null) "Auswahl" else "Letzter Monat"}: ${activeBucket.label}",
+                            color = theme.textSecondary,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${formatMeterNumberDe(activeBucket.consumption, 1)} $unit" +
+                                (activeBucket.estimatedCost?.let { " • ${formatCurrencyDe(it)}" } ?: ""),
+                            color = accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (activeBucket.relatedReadings.size == 1) {
+                        CompactButton("✏️ Ändern") {
+                            onEditReading(activeBucket.relatedReadings.first())
+                        }
+                    }
+                }
+                if (bucketFeedIn != null) {
+                    Text(
+                        text = "☀️ Rückspeisung: ${formatMeterNumberDe(bucketFeedIn, 2)} $unit",
+                        color = Color(0xFF059669),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (activeBucket.relatedReadings.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        activeBucket.relatedReadings.forEach { rel ->
+                            MeterPill(
+                                label = "✏️ ${formatMeterDateDe(rel.dateIso)}: ${formatMeterNumberDe(rel.value, 1)}",
+                                selected = false,
+                                accentColor = accent,
+                                theme = theme
+                            ) {
+                                onEditReading(rel)
+                            }
+                        }
+                    }
+                }
             }
 
             Canvas(
@@ -351,6 +394,7 @@ private fun MeterSingleChart(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(theme.bgSlate, RoundedCornerShape(8.dp))
+                    .clickable { onEditReading(activePt.reading) }
                     .padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -359,32 +403,52 @@ private fun MeterSingleChart(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${formatMeterDateDe(activePt.reading.dateIso)}${if (activePt.reading.timeHm.isNotBlank()) " ${activePt.reading.timeHm}" else ""}",
-                        color = theme.textSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    val rightLabel = when {
-                        chartMode == "DAILY" && activePt.dailyAvg != null ->
-                            "${formatMeterNumberDe(activePt.dailyAvg, 2)} $unit/Tag"
-                        activePt.isReset ->
-                            "${formatMeterNumberDe(activePt.reading.value)} $unit (Wechsel)"
-                        activePt.delta != null && !activePt.isAnomalyNegative ->
-                            "${formatMeterNumberDe(activePt.reading.value)} $unit (+${formatMeterNumberDe(activePt.delta, 1)})"
-                        else ->
-                            "${formatMeterNumberDe(activePt.reading.value)} $unit"
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${formatMeterDateDe(activePt.reading.dateIso)}${if (activePt.reading.timeHm.isNotBlank()) " ${activePt.reading.timeHm}" else ""}",
+                            color = theme.textSecondary,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val rightLabel = when {
+                            chartMode == "DAILY" && activePt.dailyAvg != null ->
+                                "${formatMeterNumberDe(activePt.dailyAvg, 2)} $unit/Tag"
+                            activePt.isReset ->
+                                "${formatMeterNumberDe(activePt.reading.value)} $unit (Wechsel)"
+                            activePt.delta != null && !activePt.isAnomalyNegative ->
+                                "${formatMeterNumberDe(activePt.reading.value)} $unit (+${formatMeterNumberDe(activePt.delta, 1)})"
+                            else ->
+                                "${formatMeterNumberDe(activePt.reading.value)} $unit"
+                        }
+                        Text(
+                            text = rightLabel,
+                            color = accent,
+                            fontSize = 11.2.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
+                    CompactButton("✏️ Ändern") {
+                        onEditReading(activePt.reading)
+                    }
+                }
+                if (meterType == MeterType.STROM && activePt.reading.feedInValue != null) {
                     Text(
-                        text = rightLabel,
-                        color = accent,
-                        fontSize = 11.2.sp,
-                        fontWeight = FontWeight.Bold
+                        text = "☀️ Rückspeisung: ${formatMeterNumberDe(activePt.reading.feedInValue, 2)} $unit",
+                        color = Color(0xFF059669),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
                 if (activePt.delta != null && !activePt.isReset && !activePt.isAnomalyNegative && price != null) {
                     Text(
                         text = "Abschnitt: ${activePt.days}T • Ø ${formatMeterNumberDe(activePt.dailyAvg ?: 0.0, 2)} $unit/Tag • ≈ ${formatCurrencyDe(activePt.delta * price)}",
+                        color = theme.textMuted,
+                        fontSize = 10.sp
+                    )
+                }
+                if (activePt.reading.plausibilityIgnored) {
+                    Text(
+                        text = "🙈 Prüfung ignoriert",
                         color = theme.textMuted,
                         fontSize = 10.sp
                     )
@@ -645,11 +709,16 @@ fun MetersScreen(
             if (q.isBlank()) return@filter true
             val mt = MeterType.fromId(r.meterType)
             val remarksText = allRemarksForReading(r).joinToString(" ").lowercase()
+            val feedInMatch = r.feedInValue?.let { fv ->
+                "rückspeisung".contains(q) || "einspeisung".contains(q) ||
+                    formatMeterNumberDe(fv).contains(q) || formatInputNumberDe(fv).contains(q)
+            } == true
             mt.label.lowercase().contains(q) ||
                 formatMeterDateDe(r.dateIso).contains(q) ||
                 r.dateIso.contains(q) ||
                 formatMeterNumberDe(r.value).contains(q) ||
                 formatInputNumberDe(r.value).contains(q) ||
+                feedInMatch ||
                 remarksText.contains(q)
         }
     }
@@ -786,6 +855,16 @@ fun MetersScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (mt == MeterType.STROM && stats.latestFeedInReading?.feedInValue != null) {
+                            Text(
+                                text = "☀️ ${formatMeterNumberDe(stats.latestFeedInReading.feedInValue, 1)} ${cfg.effectiveUnit()}",
+                                color = Color(0xFF059669),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -1048,7 +1127,12 @@ fun MetersScreen(
                                 config = cfg,
                                 chartMode = chartMode,
                                 theme = themeSpec,
-                                compact = true
+                                compact = true,
+                                onEditReading = { r ->
+                                    editingReading = r
+                                    captureLinkedReminderId = null
+                                    showReadingDialog = true
+                                }
                             )
                         }
                     }
@@ -1064,7 +1148,12 @@ fun MetersScreen(
                         config = cfg,
                         chartMode = chartMode,
                         theme = themeSpec,
-                        compact = false
+                        compact = false,
+                        onEditReading = { r ->
+                            editingReading = r
+                            captureLinkedReminderId = null
+                            showReadingDialog = true
+                        }
                     )
 
                     // 2-Spalten-Auswertung
@@ -1261,6 +1350,24 @@ fun MetersScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (mt == MeterType.STROM && r.feedInValue != null) {
+                                Text(
+                                    text = "☀️ Rückspeisung: ${formatMeterNumberDe(r.feedInValue, 2)} $unit",
+                                    color = Color(0xFF059669),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (r.plausibilityIgnored) {
+                                Text(
+                                    text = "🙈 Prüfung ignoriert",
+                                    color = themeSpec.textMuted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1439,6 +1546,8 @@ private fun MeterReadingEditorDialog(
 
     var meterTypeId by remember { mutableStateOf(existing?.meterType ?: defaultMeterType) }
     var valueText by remember { mutableStateOf(existing?.let { formatInputNumberDe(it.value) }.orEmpty()) }
+    var feedInText by remember { mutableStateOf(existing?.feedInValue?.let { formatInputNumberDe(it) }.orEmpty()) }
+    var plausibilityIgnored by remember { mutableStateOf(existing?.plausibilityIgnored ?: false) }
     var dateIso by remember { mutableStateOf(existing?.dateIso ?: LocalDate.now().toString()) }
     var timeHm by remember {
         mutableStateOf(
@@ -1503,6 +1612,9 @@ private fun MeterReadingEditorDialog(
             } else if (result.bestValue != null) {
                 valueText = formatInputNumberDe(result.bestValue)
             }
+            if (currentMeter == MeterType.STROM && result.detectedFeedInValue != null && feedInText.isBlank()) {
+                feedInText = formatInputNumberDe(result.detectedFeedInValue)
+            }
             isRunningOcr = false
         }
     }
@@ -1545,6 +1657,9 @@ private fun MeterReadingEditorDialog(
             ocrStatus = result.statusMessage
             if (result.bestValue != null) {
                 valueText = formatInputNumberDe(result.bestValue)
+            }
+            if (currentMeter == MeterType.STROM && result.detectedFeedInValue != null && feedInText.isBlank()) {
+                feedInText = formatInputNumberDe(result.detectedFeedInValue)
             }
             isRunningOcr = false
         }
@@ -1806,6 +1921,30 @@ private fun MeterReadingEditorDialog(
                     )
                 }
 
+                if (currentMeter == MeterType.STROM) {
+                    OutlinedTextField(
+                        value = feedInText,
+                        onValueChange = {
+                            feedInText = it
+                            errorMsg = ""
+                        },
+                        label = { Text("☀️ Rückspeisung (optional, ${currentConfig.effectiveUnit()})") },
+                        placeholder = { Text("z. B. 420,5 (2.8.0) – nur erfassen", fontSize = 11.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = if (prevReading?.feedInValue != null) {
+                            "Wird nur separat erfasst (nicht verrechnet). Letzte Rückspeisung: ${formatMeterNumberDe(prevReading.feedInValue, 2)} ${currentConfig.effectiveUnit()}"
+                        } else {
+                            "Wird nur separat erfasst – nicht mit dem Verbrauch verrechnet."
+                        },
+                        color = themeSpec.textMuted,
+                        fontSize = 10.sp
+                    )
+                }
+
                 // Datum & Uhrzeit
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CompactButton("📅 ${formatMeterDateDe(dateIso)}", modifier = Modifier.weight(1.3f)) {
@@ -1968,6 +2107,30 @@ private fun MeterReadingEditorDialog(
                     }
                 }
 
+                if (plausibilityIgnored) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(themeSpec.bgSlate, RoundedCornerShape(8.dp))
+                            .border(1.dp, themeSpec.borderSlate, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "🙈 Plausibilitätsprüfung ignoriert",
+                            color = themeSpec.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = plausibilityIgnored,
+                            onCheckedChange = { plausibilityIgnored = it }
+                        )
+                    }
+                }
+
                 if (errorMsg.isNotBlank()) {
                     Text(errorMsg, color = Color(0xFFDC2626), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -1990,6 +2153,14 @@ private fun MeterReadingEditorDialog(
                         errorMsg = "Bitte einen gültigen Zählerstand eingeben."
                         return@CompactButton
                     }
+                    val parsedFeedIn: Double? = if (currentMeter == MeterType.STROM && feedInText.isNotBlank()) {
+                        val fi = parseGermanDecimal(feedInText)
+                        if (fi == null || fi < 0.0) {
+                            errorMsg = "Bitte gültige Rückspeisung (≥ 0) eingeben oder leer lassen."
+                            return@CompactButton
+                        }
+                        fi
+                    } else null
                     val finalRemarks = remarks.toMutableList()
                     val pendingRemark = customRemarkInput.trim()
                     if (pendingRemark.isNotBlank() && finalRemarks.none { it.equals(pendingRemark, ignoreCase = true) }) {
@@ -2010,7 +2181,9 @@ private fun MeterReadingEditorDialog(
                         isMeterReset = isMeterReset || finalRemarks.any { it.equals("Zählerwechsel", ignoreCase = true) },
                         photoPath = photoPath,
                         ocrRawText = ocrRawText,
-                        createdAtEpochMs = existing?.createdAtEpochMs ?: System.currentTimeMillis()
+                        createdAtEpochMs = existing?.createdAtEpochMs ?: System.currentTimeMillis(),
+                        feedInValue = parsedFeedIn,
+                        plausibilityIgnored = plausibilityIgnored
                     )
                     onSave(saved, if (advanceReminderChecked) matchingDueReminder else null)
                 }

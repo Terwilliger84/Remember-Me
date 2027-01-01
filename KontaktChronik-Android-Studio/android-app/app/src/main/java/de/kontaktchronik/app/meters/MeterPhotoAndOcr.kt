@@ -36,7 +36,8 @@ data class MeterOcrResult(
     val bestValue: Double?,
     val candidates: List<MeterOcrCandidate>,
     val rawText: String,
-    val statusMessage: String
+    val statusMessage: String,
+    val detectedFeedInValue: Double? = null
 )
 
 object MeterPhotoStorage {
@@ -399,6 +400,32 @@ object MeterOcrParser {
             .sortedByDescending { it.score }
             .take(5)
     }
+
+    fun extractObisFeedIn(rawText: String): Double? {
+        val lines = rawText.split(Regex("\\r?\\n")).map { it.trim() }.filter { it.isNotBlank() }
+        val obisFeedInRe = Regex("\\b2[.,]8[.,][01]\\b")
+        for (i in lines.indices) {
+            val line = lines[i]
+            val prevLine = if (i > 0) lines[i - 1] else ""
+            if (!obisFeedInRe.containsMatchIn(line) && !obisFeedInRe.containsMatchIn(prevLine)) continue
+            val collapsed = line.replace(SPACED_DIGITS_REGEX) { it.value.replace(Regex("\\s+"), "") }
+            val withoutObis = collapsed.replace(OBIS_ANY_REGEX, "   ")
+            for (match in TOKEN_REGEX.findAll(withoutObis)) {
+                val rawTok = match.value.trim().trim('.', ',', '\'')
+                if (rawTok.isBlank()) continue
+                val digitCount = rawTok.count { it.isDigit() }
+                val alphaCount = rawTok.count { it.isLetter() }
+                if (digitCount < 2 || alphaCount > 2 || alphaCount >= digitCount) continue
+                val (fixedTok, _) = fixNumericLookalikes(rawTok)
+                if (isObisToken(fixedTok)) continue
+                val parsed = parseGermanDecimal(fixedTok) ?: continue
+                if (parsed.isFinite() && parsed >= 0.0 && parsed <= 999_999_999.0) {
+                    return parsed
+                }
+            }
+        }
+        return null
+    }
 }
 
 object MeterOcrEngine {
@@ -430,9 +457,14 @@ object MeterOcrEngine {
                     previousValue = previousValue,
                     meterNumber = meterNumber
                 )
+                val detectedFeedIn = if (meterType == MeterType.STROM) {
+                    MeterOcrParser.extractObisFeedIn(rawText)
+                } else null
                 val best = candidates.firstOrNull()
                 val status = when {
-                    best != null -> "✅ Stand erkannt: ${best.formatted} ${meterType.defaultUnit} (bitte kurz prüfen)"
+                    best != null -> "✅ Stand erkannt: ${best.formatted} ${meterType.defaultUnit}" +
+                        (if (detectedFeedIn != null) " • ☀️ ${formatInputNumberDe(detectedFeedIn)}" else "") +
+                        " (bitte kurz prüfen)"
                     rawText.isNotBlank() -> "ℹ️ Text erkannt, aber keine eindeutige Zahl gefunden – bitte manuell eingeben"
                     else -> "⚠️ Kein Text erkannt – bitte näher / heller fotografieren oder manuell eingeben"
                 }
@@ -442,7 +474,8 @@ object MeterOcrEngine {
                             bestValue = best?.value,
                             candidates = candidates,
                             rawText = rawText,
-                            statusMessage = status
+                            statusMessage = status,
+                            detectedFeedInValue = detectedFeedIn
                         )
                     )
                 }

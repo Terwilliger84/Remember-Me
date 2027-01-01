@@ -44,7 +44,9 @@ data class MeterReadingEntity(
     val isMeterReset: Boolean = false,
     val photoPath: String = "",
     val ocrRawText: String = "",
-    val createdAtEpochMs: Long = System.currentTimeMillis()
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val feedInValue: Double? = null,
+    val plausibilityIgnored: Boolean = false
 )
 
 @Entity(tableName = "meter_reminders")
@@ -381,7 +383,8 @@ data class MeterMonthlyBucket(
     val yearMonth: String,
     val label: String,
     val consumption: Double,
-    val estimatedCost: Double?
+    val estimatedCost: Double?,
+    val relatedReadings: List<MeterReadingEntity> = emptyList()
 )
 
 data class MeterSummaryStats(
@@ -402,7 +405,8 @@ data class MeterSummaryStats(
     val minDelta: Double?,
     val maxDelta: Double?,
     val points: List<MeterDeltaPoint>,
-    val monthlyBuckets: List<MeterMonthlyBucket>
+    val monthlyBuckets: List<MeterMonthlyBucket>,
+    val latestFeedInReading: MeterReadingEntity? = null
 )
 
 object MeterAnalyticsEngine {
@@ -539,6 +543,8 @@ object MeterAnalyticsEngine {
         val minDelta = validDeltaPoints.minOfOrNull { it.delta ?: 0.0 }
         val maxDelta = validDeltaPoints.maxOfOrNull { it.delta ?: 0.0 }
 
+        val latestFeedIn = sortedAll.lastOrNull { it.feedInValue != null }
+
         val cutoffYm = cutoffDate?.let { YearMonth.from(it) }
         val buckets = monthlyRaw.entries
             .filter { (ym, _) -> cutoffYm == null || !ym.isBefore(cutoffYm) }
@@ -547,11 +553,20 @@ object MeterAnalyticsEngine {
                 val shortMonth = ym.month.getDisplayName(TextStyle.SHORT, Locale.GERMAN)
                     .trimEnd('.')
                 val yy = (ym.year % 100).toString().padStart(2, '0')
+                val ymStr = ym.toString()
+                val inMonth = sortedAll.filter { it.dateIso.startsWith(ymStr) }
+                val related = if (inMonth.isNotEmpty()) {
+                    inMonth
+                } else {
+                    val after = sortedAll.firstOrNull { it.dateIso > "$ymStr-31" }
+                    listOfNotNull(after ?: sortedAll.lastOrNull())
+                }
                 MeterMonthlyBucket(
-                    yearMonth = ym.toString(),
+                    yearMonth = ymStr,
                     label = "$shortMonth $yy",
                     consumption = value,
-                    estimatedCost = price?.let { value * it }
+                    estimatedCost = price?.let { value * it },
+                    relatedReadings = related
                 )
             }
 
@@ -573,7 +588,8 @@ object MeterAnalyticsEngine {
             minDelta = minDelta,
             maxDelta = maxDelta,
             points = filteredPoints,
-            monthlyBuckets = buckets
+            monthlyBuckets = buckets,
+            latestFeedInReading = latestFeedIn
         )
     }
 }

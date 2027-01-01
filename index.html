@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="favicon.png" />
-  <title>Remember Me v1.0.84 – Interaktiver Testserver</title>
+  <title>Remember Me v1.0.85 – Interaktiver Testserver</title>
   <style>
     /* Standard-Theme: ☀️ Eisblau (Hell) */
     :root,
@@ -2685,7 +2685,7 @@
 
       root.innerHTML = `
         <div class="app-header">
-          <div class="app-title">Remember Me v1.0.84</div>
+          <div class="app-title">Remember Me v1.0.85</div>
           <div class="btn-row">
             <button class="compact-btn" onclick="cycleThemeModeQuick()" title="Theme umschalten">${themeEmoji}</button>
             <button class="compact-btn" onclick="syncDeviceContacts()">📲 Sync</button>
@@ -10848,6 +10848,7 @@
       const minDelta = validPts.length ? Math.min(...validPts.map(p => p.delta)) : null;
       const maxDelta = validPts.length ? Math.max(...validPts.map(p => p.delta)) : null;
 
+      const latestFeedInReading = [...sortedAll].reverse().find(r => typeof r.feedInValue === "number" && isFinite(r.feedInValue) && r.feedInValue >= 0) || null;
       const monthShort = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
       const cutoffYm = cutoffDate ? cutoffDate.slice(0, 7) : null;
       const monthlyBuckets = Array.from(monthlyMap.entries())
@@ -10855,11 +10856,18 @@
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([ym, consumption]) => {
           const [yy, mm] = ym.split("-");
+          const inMonth = sortedAll.filter(r => String(r.dateIso || "").startsWith(ym));
+          let relatedReadings = inMonth;
+          if (!relatedReadings.length) {
+            const after = sortedAll.find(r => String(r.dateIso || "") > `${ym}-31`) || (sortedAll.length ? sortedAll[sortedAll.length - 1] : null);
+            relatedReadings = after ? [after] : [];
+          }
           return {
             yearMonth: ym,
             label: `${monthShort[(parseInt(mm, 10) || 1) - 1]} ${yy.slice(-2)}`,
             consumption,
-            estimatedCost: price !== null ? consumption * price : null
+            estimatedCost: price !== null ? consumption * price : null,
+            relatedReadings
           };
         });
 
@@ -10868,6 +10876,7 @@
         config: cfg,
         readingCount: sortedAll.length,
         latestReading: latest,
+        latestFeedInReading,
         lastDelta: latestDeltaPt ? latestDeltaPt.delta : null,
         lastDeltaDays: latestDeltaPt ? latestDeltaPt.days : null,
         trendPercent,
@@ -10935,10 +10944,25 @@
             barsSvg += `<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--text-muted)" font-size="9">${escapeHtml(b.label)}</text>`;
           }
         });
+        const relList = Array.isArray(activeB.relatedReadings) ? activeB.relatedReadings : [];
+        const bucketFeedIn = mt.id === "STROM"
+          ? ([...relList].reverse().find(r => typeof r.feedInValue === "number" && isFinite(r.feedInValue)) || null)
+          : null;
         return `
-          <div style="background:var(--bg-slate); border-radius:8px; padding:4px 8px; display:flex; justify-content:space-between; align-items:center; font-size:11px; margin-bottom:5px;">
-            <span style="color:var(--text-secondary); font-weight:600;">${escapeHtml(activeB.label)}</span>
-            <span style="color:${accent}; font-weight:700;">${escapeHtml(formatMeterNumberDeJs(activeB.consumption, 1))} ${escapeHtml(unit)}${activeB.estimatedCost !== null ? ` • ${escapeHtml(formatCurrencyDeJs(activeB.estimatedCost))}` : ""}</span>
+          <div style="background:var(--bg-slate); border-radius:8px; padding:5px 8px; margin-bottom:5px; font-size:11px; display:flex; flex-direction:column; gap:4px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <div style="min-width:0;">
+                <span style="color:var(--text-secondary); font-weight:600;">${escapeHtml(activeB.label)}</span>
+                <span style="color:${accent}; font-weight:700; margin-left:6px;">${escapeHtml(formatMeterNumberDeJs(activeB.consumption, 1))} ${escapeHtml(unit)}${activeB.estimatedCost !== null ? ` • ${escapeHtml(formatCurrencyDeJs(activeB.estimatedCost))}` : ""}</span>
+              </div>
+              ${relList.length === 1 ? `<button class="compact-btn" style="padding:2px 7px; font-size:10px; flex-shrink:0;" onclick="openMeterReadingModal(${Number(relList[0].id)})">✏️ Ändern</button>` : ""}
+            </div>
+            ${bucketFeedIn ? `<div style="font-size:10px; color:#059669; font-weight:600;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(bucketFeedIn.feedInValue, 2))} ${escapeHtml(unit)}</div>` : ""}
+            ${relList.length > 1 ? `
+              <div style="display:flex; flex-wrap:wrap; gap:4px;">
+                ${relList.map(rel => `<button class="compact-btn" style="padding:2px 6px; font-size:10px;" onclick="openMeterReadingModal(${Number(rel.id)})">✏️ ${escapeHtml(formatIsoToDdMmYyyy(rel.dateIso).slice(0, 5))}: ${escapeHtml(formatMeterNumberDeJs(rel.value, 1))}</button>`).join("")}
+              </div>
+            ` : ""}
           </div>
           <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;">${gridSvg}${barsSvg}</svg>
         `;
@@ -11017,11 +11041,16 @@
       });
 
       return `
-        <div style="background:var(--bg-slate); border-radius:8px; padding:5px 8px; margin-bottom:5px; font-size:11px;">
+        <div style="background:var(--bg-slate); border-radius:8px; padding:5px 8px; margin-bottom:5px; font-size:11px; cursor:pointer;" onclick="openMeterReadingModal(${Number(activePt.reading.id)})">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-            <span style="color:var(--text-secondary); font-weight:600;">${escapeHtml(formatIsoToDdMmYyyy(activePt.reading.dateIso))}${activePt.reading.timeHm ? ` ${escapeHtml(activePt.reading.timeHm)}` : ""}</span>
-            <span style="color:${accent}; font-weight:700;">${escapeHtml(activeLabel)}</span>
+            <div style="min-width:0;">
+              <span style="color:var(--text-secondary); font-weight:600;">${escapeHtml(formatIsoToDdMmYyyy(activePt.reading.dateIso))}${activePt.reading.timeHm ? ` ${escapeHtml(activePt.reading.timeHm)}` : ""}</span>
+              <span style="color:${accent}; font-weight:700; margin-left:6px;">${escapeHtml(activeLabel)}</span>
+            </div>
+            <button class="compact-btn" style="padding:2px 7px; font-size:10px; flex-shrink:0;" onclick="event.stopPropagation(); openMeterReadingModal(${Number(activePt.reading.id)})">✏️ Ändern</button>
           </div>
+          ${mt.id === "STROM" && typeof activePt.reading.feedInValue === "number" && isFinite(activePt.reading.feedInValue) ? `<div style="font-size:10px; color:#059669; font-weight:600; margin-top:2px;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(activePt.reading.feedInValue, 2))} ${escapeHtml(unit)}</div>` : ""}
+          ${activePt.reading.plausibilityIgnored ? `<div style="font-size:10px; color:var(--text-muted); margin-top:2px;">🙈 Plausibilitätsprüfung ignoriert</div>` : ""}
           ${activeRemarks.length ? `<div style="font-size:10px; color:var(--text-muted); margin-top:2px;">📝 ${escapeHtml(activeRemarks.join(" • "))}</div>` : ""}
         </div>
         <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;">${gridSvg}${lineSvg}${dotsSvg}</svg>
@@ -11073,6 +11102,7 @@
                 <div style="font-size:9.5px; font-weight:600; color:${st.avgPerMonth !== null ? mt.color : "var(--text-muted)"}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                   ${st.avgPerMonth !== null ? `Ø ${escapeHtml(formatMeterNumberDeJs(st.avgPerMonth, 0))} ${escapeHtml(st.config.unit)}/M` : escapeHtml(st.config.unit)}
                 </div>
+                ${mt.id === "STROM" && st.latestFeedInReading && typeof st.latestFeedInReading.feedInValue === "number" ? `<div style="font-size:9.5px; font-weight:700; color:#059669; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">☀️ ${escapeHtml(formatMeterNumberDeJs(st.latestFeedInReading.feedInValue, 1))} ${escapeHtml(st.config.unit)}</div>` : ""}
               </div>
             `;
           }).join("")}
@@ -11224,11 +11254,17 @@
           if (!q) return true;
           const mt = getMeterTypeMeta(r.meterType);
           const rems = allRemarksForMeterReadingJs(r).join(" ").toLowerCase();
+          const hasFeedIn = typeof r.feedInValue === "number" && isFinite(r.feedInValue);
+          const feedInMatch = hasFeedIn && (
+            "rückspeisung".includes(q) || "einspeisung".includes(q) ||
+            formatMeterNumberDeJs(r.feedInValue).includes(q) || formatInputNumberDeJs(r.feedInValue).includes(q)
+          );
           return mt.label.toLowerCase().includes(q) ||
             formatIsoToDdMmYyyy(r.dateIso).includes(q) ||
             String(r.dateIso || "").includes(q) ||
             formatMeterNumberDeJs(r.value).includes(q) ||
             formatInputNumberDeJs(r.value).includes(q) ||
+            feedInMatch ||
             rems.includes(q);
         })
         .slice()
@@ -11262,6 +11298,8 @@
                       <div style="font-size:11px; color:${pt && pt.isAnomalyNegative ? '#DC2626' : 'var(--text-secondary)'}; margin-top:1px;">
                         ${escapeHtml(formatIsoToDdMmYyyy(r.dateIso))}${r.timeHm ? ` ${escapeHtml(r.timeHm)}` : ""} • ${escapeHtml(deltaTxt)}
                       </div>
+                      ${mt.id === "STROM" && typeof r.feedInValue === "number" && isFinite(r.feedInValue) ? `<div style="font-size:10.5px; font-weight:600; color:#059669; margin-top:1px;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(r.feedInValue, 2))} ${escapeHtml(cfg.unit)}</div>` : ""}
+                      ${r.plausibilityIgnored ? `<div style="font-size:10px; color:var(--text-muted); margin-top:1px;">🙈 Prüfung ignoriert</div>` : ""}
                     </div>
                     <div class="btn-row">
                       <button class="compact-btn" style="padding:4px 7px;" onclick="openMeterReadingModal(${Number(r.id)})">✏️</button>
@@ -11288,6 +11326,8 @@
           id: existing.id,
           meterType: getMeterTypeMeta(existing.meterType).id,
           valueText: formatInputNumberDeJs(existing.value),
+          feedInText: (typeof existing.feedInValue === "number" && isFinite(existing.feedInValue)) ? formatInputNumberDeJs(existing.feedInValue) : "",
+          plausibilityIgnored: Boolean(existing.plausibilityIgnored),
           dateIso: existing.dateIso || todayIso(),
           timeHm: existing.timeHm || new Date().toTimeString().slice(0, 5),
           isMeterReset: Boolean(existing.isMeterReset),
@@ -11312,6 +11352,8 @@
           id: null,
           meterType: scope,
           valueText: "",
+          feedInText: "",
+          plausibilityIgnored: false,
           dateIso: todayIso(),
           timeHm: new Date().toTimeString().slice(0, 5),
           isMeterReset: false,
@@ -11559,6 +11601,40 @@
       });
     }
 
+    function extractObisFeedInJs(rawText) {
+      const lines = String(rawText || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const obisFeedInRe = /\b2[.,]8[.,][01]\b/;
+      const obisAnyRe = /\b[012][.,][0-9][.,][0-9]\b/g;
+      const spacedDigitsRe = /(?<!\d)(?:\d\s+){3,}\d(?!\d)/g;
+      const tokRe = /[0-9OoIl|SB][0-9OoIl|SB.,' ]{1,16}/g;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const prevLine = i > 0 ? lines[i - 1] : "";
+        if (!obisFeedInRe.test(line) && !obisFeedInRe.test(prevLine)) continue;
+        const collapsed = line.replace(spacedDigitsRe, m => m.replace(/\s+/g, ""));
+        const withoutObis = collapsed.replace(obisAnyRe, "   ");
+        let m;
+        tokRe.lastIndex = 0;
+        while ((m = tokRe.exec(withoutObis)) !== null) {
+          const rawTok = m[0].trim().replace(/^[.,']+|[.,']+$/g, "");
+          if (!rawTok) continue;
+          const digitCnt = (rawTok.match(/\d/g) || []).length;
+          const alphaCnt = (rawTok.match(/[A-Za-z]/g) || []).length;
+          if (digitCnt < 2 || alphaCnt > 2 || alphaCnt >= digitCnt) continue;
+          const fixedTok = rawTok.replace(/[OoIl|SB]/g, ch => {
+            if (ch === "O" || ch === "o") return "0";
+            if (ch === "S") return "5";
+            if (ch === "B") return "8";
+            return "1";
+          });
+          if (/^[012][.,][0-9][.,][0-9]$/.test(fixedTok.replace(/\s+/g, ""))) continue;
+          const val = parseGermanDecimalJs(fixedTok);
+          if (val !== null && isFinite(val) && val >= 0 && val <= 999999999) return val;
+        }
+      }
+      return null;
+    }
+
     async function runMeterOcrOnCurrentPhoto(overrideDataUrl = null) {
       if (!meterReadingModalState) return;
       const src = overrideDataUrl || meterReadingModalState.photoDataUrl;
@@ -11578,11 +11654,15 @@
         const prev = getPreviousMeterReadingForModal(meterReadingModalState);
         const cfg = getMeterConfig(meterReadingModalState.meterType);
         const cands = parseMeterOcrTextJs(rawText, meterReadingModalState.meterType, prev ? Number(prev.value) : null, cfg.meterNumber);
+        const detectedFeedIn = meterReadingModalState.meterType === "STROM" ? extractObisFeedInJs(rawText) : null;
+        if (detectedFeedIn !== null && !String(meterReadingModalState.feedInText || "").trim()) {
+          meterReadingModalState.feedInText = formatInputNumberDeJs(detectedFeedIn);
+        }
         meterReadingModalState.ocrRawText = rawText;
         meterReadingModalState.ocrCandidates = cands;
         if (cands.length > 0) {
           meterReadingModalState.valueText = cands[0].formatted;
-          meterReadingModalState.ocrStatus = `✅ Stand erkannt: ${cands[0].formatted} ${cfg.unit} (bitte kurz prüfen)`;
+          meterReadingModalState.ocrStatus = `✅ Stand erkannt: ${cands[0].formatted} ${cfg.unit}${detectedFeedIn !== null ? ` • ☀️ ${formatInputNumberDeJs(detectedFeedIn)}` : ""} (bitte kurz prüfen)`;
         } else if (rawText) {
           meterReadingModalState.ocrStatus = "ℹ️ Text erkannt, aber keine eindeutige Zahl gefunden – bitte manuell eingeben.";
         } else {
@@ -11630,6 +11710,16 @@
         renderModals();
         return;
       }
+      let parsedFeedIn = null;
+      if (ms.meterType === "STROM" && String(ms.feedInText || "").trim().length > 0) {
+        const fi = parseGermanDecimalJs(ms.feedInText);
+        if (fi === null || fi < 0) {
+          ms.errorMsg = "Bitte gültige Rückspeisung (≥ 0) eingeben oder leer lassen.";
+          renderModals();
+          return;
+        }
+        parsedFeedIn = fi;
+      }
       const finalRemarks = ms.remarks.slice();
       const pending = (ms.customRemarkInput || "").trim();
       if (pending && !finalRemarks.some(x => x.toLowerCase() === pending.toLowerCase())) {
@@ -11645,6 +11735,8 @@
             ...state.meterReadings[idx],
             meterType: ms.meterType,
             value: val,
+            feedInValue: ms.meterType === "STROM" ? parsedFeedIn : null,
+            plausibilityIgnored: Boolean(ms.plausibilityIgnored),
             dateIso: ms.dateIso || todayIso(),
             timeHm: ms.timeHm || "",
             remarks: finalRemarks,
@@ -11660,6 +11752,8 @@
           id: newId,
           meterType: ms.meterType,
           value: val,
+          feedInValue: ms.meterType === "STROM" ? parsedFeedIn : null,
+          plausibilityIgnored: Boolean(ms.plausibilityIgnored),
           dateIso: ms.dateIso || todayIso(),
           timeHm: ms.timeHm || "",
           note: "",
@@ -11916,6 +12010,16 @@
               ${liveDelta !== null ? `<div style="font-size:11px; font-weight:600; margin-top:3px; color:${liveDelta >= 0 ? 'var(--tree-green)' : '#DC2626'};">${liveDelta >= 0 ? `Verbrauch seit ${escapeHtml(formatIsoToDdMmYyyy(prev.dateIso))}: +${escapeHtml(formatMeterNumberDeJs(liveDelta, 2))} ${escapeHtml(cfg.unit)}` : `⚠️ Kleiner als letzter Stand (${escapeHtml(formatMeterNumberDeJs(prev.value))}). Bei Zählerwechsel unten aktivieren.`}</div>` : ""}
             </div>
 
+            ${ms.meterType === "STROM" ? `
+              <div>
+                <label style="font-size:11px; color:var(--text-secondary); font-weight:600;">☀️ Rückspeisung / Einspeisung (optional, ${escapeHtml(cfg.unit)})</label>
+                <input class="field-input" inputmode="decimal" placeholder="z. B. 420,5 (2.8.0) – nur erfassen" value="${escapeHtml(ms.feedInText || "")}" oninput="meterReadingModalState.feedInText=this.value; meterReadingModalState.errorMsg='';" />
+                <div style="font-size:10px; color:var(--text-muted); margin-top:2px;">
+                  ${prev && typeof prev.feedInValue === "number" && isFinite(prev.feedInValue) ? `Wird nur separat erfasst (nicht verrechnet). Letzte Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(prev.feedInValue, 2))} ${escapeHtml(cfg.unit)}` : "Wird nur separat erfasst – nicht mit dem Verbrauch verrechnet."}
+                </div>
+              </div>
+            ` : ""}
+
             <div style="display:grid; grid-template-columns:1.3fr 0.9fr; gap:6px;">
               <input id="mr-date" class="field-input" style="cursor:pointer;" value="${escapeHtml(formatIsoToDdMmYyyy(ms.dateIso))}" onclick="openCalendarPicker('mr-date')" onfocus="openCalendarPicker('mr-date')" readonly />
               <input type="time" class="field-input" value="${escapeHtml(ms.timeHm)}" oninput="meterReadingModalState.timeHm=this.value;" />
@@ -11925,6 +12029,13 @@
               <span>🔄 Zählerwechsel / Neuer Startwert</span>
               <input type="checkbox" ${ms.isMeterReset ? "checked" : ""} onchange="meterReadingModalState.isMeterReset=this.checked; renderModals();" />
             </label>
+
+            ${ms.plausibilityIgnored ? `
+              <label style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-slate); border:1px solid var(--border-slate); padding:7px 9px; border-radius:8px; font-size:11.5px; font-weight:600; cursor:pointer;">
+                <span>🙈 Plausibilitätsprüfung ignoriert</span>
+                <input type="checkbox" checked onchange="meterReadingModalState.plausibilityIgnored=this.checked; renderModals();" />
+              </label>
+            ` : ""}
 
             <div style="display:flex; flex-direction:column; gap:5px;">
               <span style="font-size:12px; font-weight:700; color:var(--text-primary);">📝 Bemerkungen (mehrere möglich)</span>
@@ -12466,7 +12577,7 @@
     }
 
     function buildMeterCsvJs(readings) {
-      const lines = ["\uFEFFDatum;Uhrzeit;Zählerart;Zählerstand;Einheit;Zählerwechsel;Bemerkungen"];
+      const lines = ["\uFEFFDatum;Uhrzeit;Zählerart;Zählerstand;Einheit;Rückspeisung;Zählerwechsel;Bemerkungen"];
       const sorted = [...(readings || [])].sort((a, b) => {
         const dc = String(a.dateIso || "").localeCompare(String(b.dateIso || ""));
         if (dc !== 0) return dc;
@@ -12478,12 +12589,14 @@
         const mt = getMeterTypeMeta(r.meterType);
         const cfg = getMeterConfig(mt.id);
         const remarks = allRemarksForMeterReadingJs(r).join(" | ");
+        const feedInStr = (mt.id === "STROM" && typeof r.feedInValue === "number" && isFinite(r.feedInValue)) ? formatInputNumberDeJs(r.feedInValue) : "";
         const cols = [
           formatIsoToDdMmYyyy(r.dateIso),
           r.timeHm || "",
           mt.label,
           formatInputNumberDeJs(r.value),
           cfg.unit,
+          feedInStr,
           readingHasResetFlagJs(r) ? "Ja" : "Nein",
           remarks
         ];
@@ -12618,6 +12731,7 @@
     function evaluateMeterPlausibilityJs(candidates, existingReadings = [], todayStr = todayIso()) {
       if (!Array.isArray(candidates) || !candidates.length) return [];
       const replacedExistingIds = new Set(candidates.filter(c => c.existingReadingId !== null && c.existingReadingId !== undefined).map(c => c.existingReadingId));
+      const ignoredLocalIds = new Set(candidates.filter(c => Boolean(c.plausibilityIgnored)).map(c => c.localId));
       const byMeter = new Map();
 
       const addNode = (node) => {
@@ -12682,6 +12796,7 @@
           const cur = sorted[i];
           if (cur.candidateLocalId === null) continue;
           const localId = cur.candidateLocalId;
+          if (ignoredLocalIds.has(localId)) continue;
 
           if (cur.dateIso > todayStr) {
             pushIssue(localId, {
@@ -12799,7 +12914,7 @@
       });
 
       candidates.forEach(c => {
-        if (c.selected) return;
+        if (c.selected || c.plausibilityIgnored) return;
         const mtId = getMeterTypeMeta(c.meterType).id;
         const isDbDup = (existingReadings || []).some(r =>
           r.id !== c.existingReadingId &&
@@ -12818,7 +12933,7 @@
         }
       });
 
-      return candidates.map(c => Object.assign({}, c, { issues: issuesByLocalId.get(c.localId) || [] }));
+      return candidates.map(c => Object.assign({}, c, { issues: c.plausibilityIgnored ? [] : (issuesByLocalId.get(c.localId) || []) }));
     }
 
     function evaluateExistingMeterReadingsJs(readings = state.meterReadings || []) {
@@ -12828,6 +12943,8 @@
         dateIso: String(r.dateIso || ""),
         timeHm: String(r.timeHm || ""),
         value: Number(r.value) || 0,
+        feedInValue: (typeof r.feedInValue === "number" && isFinite(r.feedInValue)) ? r.feedInValue : null,
+        plausibilityIgnored: Boolean(r.plausibilityIgnored),
         remarks: allRemarksForMeterReadingJs(r),
         isMeterReset: readingHasResetFlagJs(r),
         selected: true,
@@ -12924,10 +13041,14 @@
       return null;
     }
 
+    function isFeedInColumnHeaderJs(raw) {
+      return /(rückspeis|rueckspeis|einspeis|feed[-_\s]?in|2[.,]8[.,]0)/i.test(String(raw || ""));
+    }
+
     function detectMeterTypeFromTextJs(raw) {
       const s = String(raw || "").trim().toLowerCase();
-      if (!s) return null;
-      if (/(strom|elektro|power|electric|\bht\b|\bnt\b|bezug|einspeis|kw\b)/.test(s) && !s.includes("gas")) return "STROM";
+      if (!s || isFeedInColumnHeaderJs(s)) return null;
+      if (/(strom|elektro|power|electric|\bht\b|\bnt\b|bezug|kw\b)/.test(s) && !s.includes("gas")) return "STROM";
       if (/(gas|erdgas|heizung|brennwert|therme)/.test(s)) return "GAS";
       if (/(wasser|water|kaltwasser|warmwasser|frischwasser|abwasser|trinkwasser)/.test(s)) return "WASSER";
       return null;
@@ -13021,11 +13142,12 @@
         const valCol = findCol(/(zählerstand|zaehlerstand|ablesestand|stand\b|wert\b|reading|value)/);
         const remarkCol = findCol(/(bemerkung|notiz|kommentar|note|remark|hinweis|info)/);
         const resetCol = findCol(/(wechsel|reset|neu)/);
+        const feedInCol = hdr.findIndex(h => isFeedInColumnHeaderJs(h));
 
         // Prüfen auf Breitformat (mehrere Zählerspalten z.B. Datum | Strom | Gas | Wasser)
         const wideMeterCols = [];
         hdr.forEach((h, ci) => {
-          if (ci === dateCol || ci === timeCol || ci === remarkCol || ci === resetCol) return;
+          if (ci === dateCol || ci === timeCol || ci === remarkCol || ci === resetCol || ci === feedInCol) return;
           if (/^zählerart$|^zaehlerart$|^zählernummer$|^zaehlernummer$|^zähler$|^zaehler$/.test(h)) return;
           const mt = detectMeterTypeFromTextJs(h);
           if (mt) wideMeterCols.push({ ci, mt, label: nonEmpty[headerPos].cells[ci] });
@@ -13033,6 +13155,13 @@
 
         const dataRows = nonEmpty.slice(headerPos + 1);
         const isWide = wideMeterCols.length >= 2 || (wideMeterCols.length === 1 && typeCol < 0 && (valCol < 0 || valCol === wideMeterCols[0].ci));
+        const readFeedInCell = (cells) => {
+          if (feedInCol < 0) return null;
+          const raw = cells[feedInCol];
+          if (!raw) return null;
+          const fi = parseGermanDecimalJs(raw);
+          return (fi !== null && isFinite(fi) && fi >= 0) ? fi : null;
+        };
 
         if (isWide) {
           formatLabel = `${sourceName} (Breitformat: ${wideMeterCols.map(w => getMeterTypeMeta(w.mt).label).join("/")})`;
@@ -13043,6 +13172,7 @@
             const remList = remarkCol >= 0 ? splitRemarksCellJs(item.cells[remarkCol]) : [];
             const isRst = resetCol >= 0 ? parseResetFlagJs(item.cells[resetCol]) : remList.some(x => x.toLowerCase() === "zählerwechsel");
             const timeHm = (timeCol >= 0 && item.cells[timeCol] ? item.cells[timeCol].slice(0, 5) : parsedDate.timeHm) || "";
+            const feedIn = readFeedInCell(item.cells);
             let foundAny = false;
             for (const wm of wideMeterCols) {
               const rawVal = item.cells[wm.ci];
@@ -13056,6 +13186,8 @@
                 dateIso: parsedDate.dateIso,
                 timeHm,
                 value: num,
+                feedInValue: wm.mt === "STROM" ? feedIn : null,
+                plausibilityIgnored: false,
                 remarks: [...remList],
                 isMeterReset: isRst,
                 selected: true,
@@ -13069,21 +13201,25 @@
         } else if (typeCol >= 0 && valCol >= 0) {
           formatLabel = `${sourceName} (Langformat)`;
           const effDateCol = dateCol >= 0 ? dateCol : 0;
+          const effValCol = valCol === feedInCol ? (typeCol === 1 ? 2 : 1) : valCol;
           for (const item of dataRows) {
             const parsedDate = parseFlexibleDateToIsoJs(item.cells[effDateCol]);
             if (!parsedDate) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiges Datum ("${item.cells[effDateCol] || ""}")`); continue; }
             const mt = detectMeterTypeFromTextJs(item.cells[typeCol]) || defaultMt;
-            const num = parseGermanDecimalJs(item.cells[valCol]);
-            if (num === null || num < 0) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiger Stand ("${item.cells[valCol] || ""}")`); continue; }
+            const num = parseGermanDecimalJs(item.cells[effValCol]);
+            if (num === null || num < 0) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiger Stand ("${item.cells[effValCol] || ""}")`); continue; }
             const remList = remarkCol >= 0 ? splitRemarksCellJs(item.cells[remarkCol]) : [];
             const isRst = resetCol >= 0 ? parseResetFlagJs(item.cells[resetCol]) : remList.some(x => x.toLowerCase() === "zählerwechsel");
             const timeHm = (timeCol >= 0 && item.cells[timeCol] ? item.cells[timeCol].slice(0, 5) : parsedDate.timeHm) || "";
+            const feedIn = readFeedInCell(item.cells);
             candidates.push({
               localId: nextId++,
               meterType: mt,
               dateIso: parsedDate.dateIso,
               timeHm,
               value: num,
+              feedInValue: mt === "STROM" ? feedIn : null,
+              plausibilityIgnored: false,
               remarks: remList,
               isMeterReset: isRst,
               selected: true,
@@ -13095,7 +13231,7 @@
         } else {
           formatLabel = `${sourceName} (${getMeterTypeMeta(defaultMt).label})`;
           const effDateCol = dateCol >= 0 ? dateCol : 0;
-          const effValCol = valCol >= 0 ? valCol : (effDateCol === 0 ? 1 : 0);
+          const effValCol = (valCol >= 0 && valCol !== feedInCol) ? valCol : (effDateCol === 0 ? 1 : 0);
           for (const item of dataRows) {
             const parsedDate = parseFlexibleDateToIsoJs(item.cells[effDateCol]);
             if (!parsedDate) { skippedLines.push(`Zeile ${item.idx + 1}: Ungültiges Datum ("${item.cells[effDateCol] || ""}")`); continue; }
@@ -13104,12 +13240,15 @@
             const remList = remarkCol >= 0 ? splitRemarksCellJs(item.cells[remarkCol]) : [];
             const isRst = resetCol >= 0 ? parseResetFlagJs(item.cells[resetCol]) : remList.some(x => x.toLowerCase() === "zählerwechsel");
             const timeHm = (timeCol >= 0 && item.cells[timeCol] ? item.cells[timeCol].slice(0, 5) : parsedDate.timeHm) || "";
+            const feedIn = readFeedInCell(item.cells);
             candidates.push({
               localId: nextId++,
               meterType: defaultMt,
               dateIso: parsedDate.dateIso,
               timeHm,
               value: num,
+              feedInValue: defaultMt === "STROM" ? feedIn : null,
+              plausibilityIgnored: false,
               remarks: remList,
               isMeterReset: isRst,
               selected: true,
@@ -13145,6 +13284,8 @@
             dateIso: parsedDate.dateIso,
             timeHm: parsedDate.timeHm || "",
             value: val,
+            feedInValue: null,
+            plausibilityIgnored: false,
             remarks: rem,
             isMeterReset: rem.some(x => x.toLowerCase() === "zählerwechsel"),
             selected: true,
@@ -13187,12 +13328,17 @@
         }
         const mt = detectMeterTypeFromTextJs(item.meterType || item.type || item.typ || "") || getMeterTypeMeta(item.meterType || defaultMeterType).id;
         const rems = Array.isArray(item.remarks) ? item.remarks.map(x => String(x).trim()).filter(Boolean) : (item.note || item.remark || item.bemerkung ? splitRemarksCellJs(item.note || item.remark || item.bemerkung) : []);
+        const rawFeedIn = item.feedInValue ?? item.rueckspeisung ?? item.einspeisung;
+        const feedInParsed = (rawFeedIn === null || rawFeedIn === undefined || rawFeedIn === "") ? null : (typeof rawFeedIn === "number" ? rawFeedIn : parseGermanDecimalJs(rawFeedIn));
+        const feedInValue = (mt === "STROM" && feedInParsed !== null && isFinite(feedInParsed) && feedInParsed >= 0) ? feedInParsed : null;
         candidates.push({
           localId: nextId++,
           meterType: mt,
           dateIso: pd.dateIso,
           timeHm: String(item.timeHm || item.time || pd.timeHm || ""),
           value: val,
+          feedInValue,
+          plausibilityIgnored: Boolean(item.plausibilityIgnored),
           remarks: rems,
           isMeterReset: Boolean(item.isMeterReset) || rems.some(x => x.toLowerCase() === "zählerwechsel"),
           selected: true,
@@ -13457,6 +13603,7 @@
         filter: "ALL", // ALL | ISSUES | OK
         editingLocalId: null,
         editValueText: "",
+        editFeedInText: "",
         editDateText: "",
         editRemarksText: "",
         errorMsg: "",
@@ -13559,7 +13706,31 @@
     function applySingleMeterImportSuggestion(localId, val) {
       if (!meterImportModalState) return;
       const row = meterImportModalState.rows.find(r => r.localId === localId);
-      if (row) { row.value = Number(val); row.selected = true; }
+      if (row) { row.value = Number(val); row.selected = true; row.plausibilityIgnored = false; }
+      reevaluateMeterImportRows();
+    }
+
+    function ignoreMeterImportRow(localId) {
+      if (!meterImportModalState) return;
+      const row = meterImportModalState.rows.find(r => r.localId === localId);
+      if (row) {
+        row.plausibilityIgnored = true;
+        addLog(`🙈 Plausibilitätshinweis für ${formatIsoToDdMmYyyy(row.dateIso)} ignoriert.`);
+      }
+      reevaluateMeterImportRows();
+    }
+
+    function unignoreMeterImportRow(localId) {
+      if (!meterImportModalState) return;
+      const row = meterImportModalState.rows.find(r => r.localId === localId);
+      if (row) row.plausibilityIgnored = false;
+      reevaluateMeterImportRows();
+    }
+
+    function skipMeterImportRow(localId) {
+      if (!meterImportModalState) return;
+      const row = meterImportModalState.rows.find(r => r.localId === localId);
+      if (row) row.selected = false;
       reevaluateMeterImportRows();
     }
 
@@ -13568,7 +13739,7 @@
       let changed = 0;
       meterImportModalState.rows.forEach(r => {
         const fix = (r.issues || []).find(i => i.suggestedValue !== null && i.suggestedValue !== undefined);
-        if (fix) { r.value = Number(fix.suggestedValue); r.selected = true; changed++; }
+        if (fix) { r.value = Number(fix.suggestedValue); r.selected = true; r.plausibilityIgnored = false; changed++; }
       });
       if (changed > 0) addLog(`✨ ${changed} Plausibilitäts-Korrektur(en) übernommen.`);
       reevaluateMeterImportRows();
@@ -13590,6 +13761,7 @@
       if (!row) return;
       meterImportModalState.editingLocalId = localId;
       meterImportModalState.editValueText = formatInputNumberDeJs(row.value);
+      meterImportModalState.editFeedInText = (typeof row.feedInValue === "number" && isFinite(row.feedInValue)) ? formatInputNumberDeJs(row.feedInValue) : "";
       meterImportModalState.editDateText = formatIsoToDdMmYyyy(row.dateIso);
       meterImportModalState.editRemarksText = (row.remarks || []).join(" | ");
       renderModals();
@@ -13603,6 +13775,14 @@
       const parsedDate = parseFlexibleDateToIsoJs(meterImportModalState.editDateText);
       if (parsedVal !== null && parsedVal >= 0) row.value = parsedVal;
       if (parsedDate) row.dateIso = parsedDate.dateIso;
+      if (row.meterType === "STROM") {
+        const rawFi = String(meterImportModalState.editFeedInText || "").trim();
+        if (!rawFi) row.feedInValue = null;
+        else {
+          const parsedFi = parseGermanDecimalJs(rawFi);
+          if (parsedFi !== null && isFinite(parsedFi) && parsedFi >= 0) row.feedInValue = parsedFi;
+        }
+      }
       row.remarks = splitRemarksCellJs(meterImportModalState.editRemarksText);
       row.isMeterReset = row.isMeterReset || row.remarks.some(x => x.toLowerCase() === "zählerwechsel");
       meterImportModalState.editingLocalId = null;
@@ -13621,12 +13801,19 @@
         chosen.forEach(c => {
           const target = mapById.get(c.existingReadingId);
           if (!target) return;
+          const nextFeedIn = getMeterTypeMeta(c.meterType).id === "STROM" && typeof c.feedInValue === "number" && isFinite(c.feedInValue) ? c.feedInValue : null;
+          const prevFeedIn = typeof target.feedInValue === "number" && isFinite(target.feedInValue) ? target.feedInValue : null;
+          const feedInChanged = (nextFeedIn === null) !== (prevFeedIn === null) || (nextFeedIn !== null && Math.abs(nextFeedIn - prevFeedIn) > 1e-6);
           const changed = Math.abs((Number(target.value) || 0) - c.value) > 1e-6 ||
             target.dateIso !== c.dateIso ||
             Boolean(target.isMeterReset) !== Boolean(c.isMeterReset) ||
+            Boolean(target.plausibilityIgnored) !== Boolean(c.plausibilityIgnored) ||
+            feedInChanged ||
             allRemarksForMeterReadingJs(target).join("|") !== (c.remarks || []).join("|");
           if (changed) {
             target.value = c.value;
+            target.feedInValue = nextFeedIn;
+            target.plausibilityIgnored = Boolean(c.plausibilityIgnored);
             target.dateIso = c.dateIso;
             target.isMeterReset = Boolean(c.isMeterReset);
             target.remarks = [...(c.remarks || [])];
@@ -13645,10 +13832,13 @@
       const nowMs = Date.now();
       chosen.forEach((c, idx) => {
         const id = state.nextId++;
+        const mtId = getMeterTypeMeta(c.meterType).id;
         state.meterReadings.push({
           id,
-          meterType: getMeterTypeMeta(c.meterType).id,
+          meterType: mtId,
           value: c.value,
+          feedInValue: (mtId === "STROM" && typeof c.feedInValue === "number" && isFinite(c.feedInValue)) ? c.feedInValue : null,
+          plausibilityIgnored: Boolean(c.plausibilityIgnored),
           dateIso: c.dateIso,
           timeHm: c.timeHm || "",
           note: (c.remarks || [])[0] || "",
@@ -13671,13 +13861,15 @@
       const rows = m.rows || [];
       const warnCount = rows.filter(r => (r.issues || []).some(i => i.severity === "WARNING" || i.severity === "ERROR")).length;
       const dupCount = rows.filter(r => (r.issues || []).some(i => i.kind === "DUPLICATE")).length;
+      const ignoredCount = rows.filter(r => Boolean(r.plausibilityIgnored)).length;
       const fixCount = rows.filter(r => (r.issues || []).some(i => i.suggestedValue !== null && i.suggestedValue !== undefined)).length;
-      const okCount = rows.filter(r => !(r.issues || []).length).length;
+      const okCount = rows.filter(r => !(r.issues || []).length && !r.plausibilityIgnored).length;
       const selectedCount = rows.filter(r => r.selected).length;
 
       const filteredRows = rows.filter(r => {
+        if (m.filter === "IGNORED") return Boolean(r.plausibilityIgnored);
         if (m.filter === "ISSUES") return (r.issues || []).length > 0;
-        if (m.filter === "OK") return !(r.issues || []).length;
+        if (m.filter === "OK") return !(r.issues || []).length && !r.plausibilityIgnored;
         return true;
       });
 
@@ -13698,11 +13890,19 @@
               <span style="font-size:12.5px; font-weight:800; color:var(--text-primary); margin-left:auto; white-space:nowrap;">${escapeHtml(formatMeterNumberDeJs(r.value, 2))}</span>
               <button class="compact-btn" style="padding:2px 6px; font-size:11px;" onclick="startEditMeterImportRow(${r.localId})" title="Bearbeiten">✏️</button>
             </div>
+            ${mt.id === "STROM" && typeof r.feedInValue === "number" && isFinite(r.feedInValue) ? `<div style="font-size:10px; font-weight:600; color:#059669;">☀️ Rückspeisung: ${escapeHtml(formatMeterNumberDeJs(r.feedInValue, 2))} kWh</div>` : ""}
             ${r.remarks && r.remarks.length ? `<div style="font-size:10px; color:var(--text-secondary);">📝 ${escapeHtml(r.remarks.join(" • "))}</div>` : ""}
+            ${r.plausibilityIgnored ? `
+              <div style="display:flex; justify-content:space-between; align-items:center; background:var(--card-slate); border:1px solid var(--border-slate); border-radius:7px; padding:4px 7px; font-size:10px;">
+                <span style="color:var(--text-secondary); font-weight:600;">🙈 Prüfung ignoriert</span>
+                <button class="compact-btn" style="padding:2px 6px; font-size:10px;" onclick="unignoreMeterImportRow(${r.localId})">↩️ Wieder prüfen</button>
+              </div>
+            ` : ""}
             ${isEditing ? `
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; padding-top:4px; border-top:1px dashed var(--border-slate);">
                 <input class="field-input" style="font-size:11px; padding:4px 6px;" value="${escapeHtml(m.editDateText)}" placeholder="TT.MM.JJJJ" oninput="meterImportModalState.editDateText=this.value;" />
                 <input class="field-input" style="font-size:11px; padding:4px 6px;" value="${escapeHtml(m.editValueText)}" placeholder="Stand" oninput="meterImportModalState.editValueText=this.value;" />
+                ${mt.id === "STROM" ? `<input class="field-input" style="grid-column:span 2; font-size:11px; padding:4px 6px;" value="${escapeHtml(m.editFeedInText || "")}" placeholder="☀️ Rückspeisung (optional, kWh)" oninput="meterImportModalState.editFeedInText=this.value;" />` : ""}
                 <input class="field-input" style="grid-column:span 2; font-size:11px; padding:4px 6px;" value="${escapeHtml(m.editRemarksText)}" placeholder="Bemerkungen (mit | trennen)" oninput="meterImportModalState.editRemarksText=this.value;" />
                 <button class="compact-btn" style="font-size:11px;" onclick="meterImportModalState.editingLocalId=null; renderModals();">Abbrechen</button>
                 <button class="compact-btn primary" style="font-size:11px;" onclick="saveEditMeterImportRow(${r.localId})">✓ Übernehmen</button>
@@ -13717,6 +13917,8 @@
                   <div style="display:flex; flex-wrap:wrap; gap:5px;">
                     ${iss.suggestedValue !== null && iss.suggestedValue !== undefined ? `<button class="compact-btn primary" style="padding:3px 7px; font-size:10px;" onclick="applySingleMeterImportSuggestion(${r.localId}, ${Number(iss.suggestedValue)})">${escapeHtml(iss.suggestedActionLabel || "Korrektur übernehmen")}</button>` : ""}
                     ${(iss.kind === "BACKWARDS" || iss.kind === "SPIKE") ? `<button class="compact-btn" style="padding:3px 7px; font-size:10px;" onclick="markMeterImportRowReset(${r.localId})">🔄 Zählerwechsel</button>` : ""}
+                    <button class="compact-btn" style="padding:3px 7px; font-size:10px;" onclick="ignoreMeterImportRow(${r.localId})">🙈 Ignorieren</button>
+                    ${m.mode === "IMPORT" && r.selected ? `<button class="compact-btn" style="padding:3px 7px; font-size:10px;" onclick="skipMeterImportRow(${r.localId})">⏭ Weglassen</button>` : ""}
                   </div>
                 </div>
               `;
@@ -13743,7 +13945,7 @@
 
             <div style="display:flex; flex-direction:column; gap:8px; max-height:66vh; overflow-y:auto; padding-right:2px;">
               ${m.mode === "IMPORT" ? `
-                <div style="font-size:10.5px; color:var(--text-secondary);">Unterstützt <b>CSV, TSV/TXT, Excel (.xlsx), LibreOffice (.ods), JSON & ZIP</b>. Zahlendreher & Kommafehler werden automatisch erkannt.</div>
+                <div style="font-size:10.5px; color:var(--text-secondary);">Unterstützt <b>CSV, TSV/TXT, Excel (.xlsx), LibreOffice (.ods), JSON & ZIP</b>. Zahlendreher & Kommafehler werden automatisch erkannt; optionale Spalte <b>Rückspeisung</b> für Strom wird separat erfasst.</div>
                 <div class="meter-pill-row">
                   ${METER_TYPES.map(mt => {
                     const act = m.defaultMeterType === mt.id;
@@ -13754,9 +13956,9 @@
                   <button class="compact-btn primary" style="flex:1; text-align:center;" onclick="document.getElementById('meter-import-file-input').click()">📄 Datei wählen</button>
                   <button class="compact-btn" onclick="parsePastedMeterText()">🔎 Text prüfen</button>
                 </div>
-                <textarea class="field-input" style="min-height:68px; font-family:monospace; font-size:10.5px; resize:vertical;" placeholder="Oder Daten einfügen, z.B.:\nDatum;Strom;Gas;Wasser;Bemerkung\n01.01.2025;14200;2400;112;Jahresanfang" oninput="meterImportModalState.pasteText=this.value;">${escapeHtml(m.pasteText)}</textarea>
+                <textarea class="field-input" style="min-height:68px; font-family:monospace; font-size:10.5px; resize:vertical;" placeholder="Oder Daten einfügen, z.B.:\nDatum;Strom;Rückspeisung;Gas;Wasser;Bemerkung\n01.01.2025;14200;420;2400;112;Jahresanfang" oninput="meterImportModalState.pasteText=this.value;">${escapeHtml(m.pasteText)}</textarea>
               ` : `
-                <div style="font-size:10.5px; color:var(--text-secondary);">Prüft alle gespeicherten Stände auf <b>Zahlendreher</b>, <b>Kommafehler</b>, rückläufige Werte & ungewöhnliche Verbrauchssprünge.</div>
+                <div style="font-size:10.5px; color:var(--text-secondary);">Prüft alle gespeicherten Stände auf <b>Zahlendreher</b>, <b>Kommafehler</b>, rückläufige Werte & ungewöhnliche Verbrauchssprünge. Hinweise lassen sich einzeln ignorieren.</div>
               `}
 
               ${m.busy ? `<div style="font-size:11.5px; color:var(--accent-steel); font-weight:700; text-align:center; padding:8px;">⏳ Datei wird eingelesen & geprüft…</div>` : ""}
@@ -13768,11 +13970,13 @@
                   <span style="background:rgba(34,197,94,0.14); color:#16A34A; padding:3px 7px; border-radius:99px; font-weight:700;">✓ ${okCount} OK</span>
                   ${warnCount ? `<span style="background:rgba(245,158,11,0.16); color:#D97706; padding:3px 7px; border-radius:99px; font-weight:700;">⚠ ${warnCount} Auffällig</span>` : ""}
                   ${dupCount ? `<span style="background:rgba(59,130,246,0.14); color:#2563EB; padding:3px 7px; border-radius:99px; font-weight:700;">🔁 ${dupCount} Dup.</span>` : ""}
+                  ${ignoredCount ? `<span style="background:var(--bg-slate); color:var(--text-secondary); padding:3px 7px; border-radius:99px; font-weight:700;">🙈 ${ignoredCount} Ign.</span>` : ""}
                 </div>
                 <div class="meter-pill-row">
                   <button class="meter-pill ${m.filter === "ALL" ? "active" : ""}" onclick="meterImportModalState.filter='ALL'; renderModals();">Alle (${rows.length})</button>
                   <button class="meter-pill ${m.filter === "ISSUES" ? "active" : ""}" onclick="meterImportModalState.filter='ISSUES'; renderModals();">⚠ Auffällig (${warnCount + dupCount})</button>
                   <button class="meter-pill ${m.filter === "OK" ? "active" : ""}" onclick="meterImportModalState.filter='OK'; renderModals();">✓ OK (${okCount})</button>
+                  ${ignoredCount ? `<button class="meter-pill ${m.filter === "IGNORED" ? "active" : ""}" onclick="meterImportModalState.filter='IGNORED'; renderModals();">🙈 Ignoriert (${ignoredCount})</button>` : ""}
                 </div>
                 ${fixCount > 0 ? `<button class="compact-btn primary" style="width:100%; text-align:center;" onclick="applyAllMeterImportSuggestions()">✨ Alle ${fixCount} Korrekturvorschläge anwenden</button>` : ""}
                 <div style="display:flex; flex-direction:column; gap:6px;">
@@ -13806,7 +14010,7 @@
       const dateStr = formatIsoToDdMmYyyy(todayIso());
       const backupPayload = {
         app: "Remember Me",
-        version: "1.0.84",
+        version: "1.0.85",
         createdAt: dateStr,
         state
       };
@@ -13856,7 +14060,7 @@
       const backupPayload = {
         app: "Remember Me",
         format: "remember-me-zip-v1",
-        version: "1.0.84",
+        version: "1.0.85",
         createdAt: dateStr,
         state: clonedState
       };
@@ -13972,7 +14176,14 @@
               dataUrl = mr.photoDataUrl || (b64 ? (b64.startsWith("data:") ? b64 : `data:image/jpeg;base64,${b64}`) : "");
             }
             const rems = allRemarksForMeterReadingJs(mr);
-            const copy = Object.assign({}, mr, { photoDataUrl: dataUrl, remarks: rems });
+            const mtId = getMeterTypeMeta(mr.meterType).id;
+            const feedInValue = (mtId === "STROM" && typeof mr.feedInValue === "number" && isFinite(mr.feedInValue) && mr.feedInValue >= 0) ? mr.feedInValue : null;
+            const copy = Object.assign({}, mr, {
+              photoDataUrl: dataUrl,
+              remarks: rems,
+              feedInValue,
+              plausibilityIgnored: Boolean(mr.plausibilityIgnored)
+            });
             delete copy.photoFile;
             return copy;
           });
@@ -14001,7 +14212,7 @@
     if (state.persons.length > 0) {
       selectedTreeRootId = state.persons[0].id;
     }
-    addLog("Remember Me v1.0.84 gestartet.");
+    addLog("Remember Me v1.0.85 gestartet.");
     renderAll();
     checkTodaysBirthdaysPopup();
     checkDueMeterRemindersJs();

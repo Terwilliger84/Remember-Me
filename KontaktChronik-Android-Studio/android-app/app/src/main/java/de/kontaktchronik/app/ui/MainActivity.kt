@@ -3759,7 +3759,7 @@ fun KontaktChronikApp(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Remember Me v1.0.84",
+                "Remember Me v1.0.85",
                 color = TextPrimary,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -5105,7 +5105,7 @@ fun KontaktChronikApp(
             val dateStr = formatIsoToDdMmYyyy(LocalDate.now().toString())
             return JSONObject().apply {
                 put("app", "Remember Me")
-                put("version", "1.0.84")
+                put("version", "1.0.85")
                 if (!embedPhotosInline) {
                     put("format", "remember-me-zip-v1")
                 }
@@ -5199,6 +5199,12 @@ fun KontaktChronikApp(
                             put("note", mr.note)
                             put("remarks", JSONArray(parseRemarksJson(mr.remarksJson)))
                             put("isMeterReset", mr.isMeterReset)
+                            if (mr.feedInValue != null) {
+                                put("feedInValue", mr.feedInValue)
+                            }
+                            if (mr.plausibilityIgnored) {
+                                put("plausibilityIgnored", true)
+                            }
                             if (embedPhotosInline || meterPhotoCollector == null) {
                                 val b64 = if (mr.photoPath.isNotBlank()) MeterPhotoStorage.readPhotoAsBase64(context, mr.photoPath) else ""
                                 put("photoBase64", b64)
@@ -5414,6 +5420,10 @@ fun KontaktChronikApp(
                         } else {
                             parseRemarksJson(mo.optString("remarksJson", "[]"))
                         }
+                        val feedInVal = if (mo.has("feedInValue") && !mo.isNull("feedInValue")) {
+                            mo.optDouble("feedInValue", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+                        } else null
+                        val pIgnored = mo.optBoolean("plausibilityIgnored", false)
                         val noteStr = mo.optString("note", "")
                         val newMr = MeterReadingEntity(
                             meterType = mType,
@@ -5425,7 +5435,9 @@ fun KontaktChronikApp(
                             isMeterReset = mo.optBoolean("isMeterReset", false),
                             photoPath = savedPhotoPath,
                             ocrRawText = mo.optString("ocrRawText", ""),
-                            createdAtEpochMs = mo.optLong("createdAtEpochMs", System.currentTimeMillis())
+                            createdAtEpochMs = mo.optLong("createdAtEpochMs", System.currentTimeMillis()),
+                            feedInValue = if (mType == MeterType.STROM.id) feedInVal else null,
+                            plausibilityIgnored = pIgnored
                         )
                         val newId = db.upsertMeterReading(newMr)
                         existingMr.add(newMr.copy(id = newId))

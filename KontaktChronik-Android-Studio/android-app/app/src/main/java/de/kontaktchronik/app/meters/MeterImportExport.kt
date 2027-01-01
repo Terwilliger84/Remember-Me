@@ -57,7 +57,9 @@ data class ImportCandidateRow(
     val selected: Boolean = true,
     val existingReadingId: Long? = null,
     val sourceInfo: String = "",
-    val issues: List<PlausibilityIssue> = emptyList()
+    val issues: List<PlausibilityIssue> = emptyList(),
+    val feedInValue: Double? = null,
+    val plausibilityIgnored: Boolean = false
 )
 
 data class MeterImportParseResult(
@@ -82,7 +84,7 @@ object MeterCsvExporter {
     ): String {
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.append("Datum;Uhrzeit;Zählerart;Zählerstand;Einheit;Zählerwechsel;Bemerkungen\r\n")
+        sb.append("Datum;Uhrzeit;Zählerart;Zählerstand;Einheit;Rückspeisung;Zählerwechsel;Bemerkungen\r\n")
         val sorted = readings.sortedWith(
             compareBy<MeterReadingEntity> { it.dateIso }
                 .thenBy { it.meterType }
@@ -92,12 +94,14 @@ object MeterCsvExporter {
             val mt = MeterType.fromId(r.meterType)
             val cfg = configs[mt.id] ?: MeterConfig(meterType = mt.id, unit = mt.defaultUnit)
             val remarks = allRemarksForReading(r).joinToString(" | ")
+            val feedInStr = if (mt == MeterType.STROM && r.feedInValue != null) formatInputNumberDe(r.feedInValue) else ""
             val cols = listOf(
                 formatMeterDateDe(r.dateIso),
                 r.timeHm,
                 mt.label,
                 formatInputNumberDe(r.value),
                 cfg.effectiveUnit(),
+                feedInStr,
                 if (readingHasResetFlag(r)) "Ja" else "Nein",
                 remarks
             )
@@ -277,6 +281,7 @@ object MeterPlausibilityChecker {
     ): List<ImportCandidateRow> {
         if (candidates.isEmpty()) return emptyList()
         val replacedExistingIds = candidates.mapNotNull { it.existingReadingId }.toSet()
+        val ignoredLocalIds = candidates.filter { it.plausibilityIgnored }.map { it.localId }.toSet()
         val byMeter = mutableMapOf<String, MutableList<TimelineNode>>()
 
         existingReadings.forEach { r ->
@@ -340,6 +345,7 @@ object MeterPlausibilityChecker {
             for (i in sorted.indices) {
                 val cur = sorted[i]
                 val localId = cur.candidateLocalId ?: continue
+                if (ignoredLocalIds.contains(localId)) continue
                 val list = issuesByLocalId.getOrPut(localId) { mutableListOf() }
 
                 // Zukunftsdatum
@@ -468,7 +474,7 @@ object MeterPlausibilityChecker {
 
         // Unselektierte Kandidaten zumindest auf exaktes DB-Duplikat prüfen
         candidates.forEach { c ->
-            if (c.selected) return@forEach
+            if (c.selected || c.plausibilityIgnored) return@forEach
             val mtId = MeterType.fromId(c.meterType).id
             val isDbDup = existingReadings.any {
                 it.id != c.existingReadingId &&
@@ -488,7 +494,7 @@ object MeterPlausibilityChecker {
         }
 
         return candidates.map { c ->
-            c.copy(issues = issuesByLocalId[c.localId].orEmpty())
+            c.copy(issues = if (c.plausibilityIgnored) emptyList() else issuesByLocalId[c.localId].orEmpty())
         }
     }
 
@@ -503,7 +509,9 @@ object MeterPlausibilityChecker {
                 remarks = allRemarksForReading(r),
                 isMeterReset = readingHasResetFlag(r),
                 selected = true,
-                existingReadingId = r.id
+                existingReadingId = r.id,
+                feedInValue = r.feedInValue,
+                plausibilityIgnored = r.plausibilityIgnored
             )
         }
         return evaluate(asCandidates, existingReadings)
@@ -603,7 +611,22 @@ object MeterFileImporter {
         return null
     }
 
+    private fun isFeedInColumnHeader(raw: String): Boolean {
+        val lower = raw.lowercase()
+        return lower.contains("rückspeis") ||
+            lower.contains("rueckspeis") ||
+            lower.contains("einspeis") ||
+            lower.contains("feed-in") ||
+            lower.contains("feedin") ||
+            lower.contains("feed_in") ||
+            lower.contains("2.8.0") ||
+            lower.contains("2,8,0") ||
+            lower.contains("netzeinspeis") ||
+            lower.contains("pv-einspeis")
+    }
+
     private fun detectMeterTypeFromText(raw: String): String? {
+        if (isFeedInColumnHeader(raw)) return null
         val lower = raw.lowercase()
         return when {
             lower.contains("strom") || lower.contains("elektro") || lower.contains("kwh") || lower.contains("power") || lower.contains("elec") -> MeterType.STROM.id
@@ -725,6 +748,7 @@ object MeterFileImporter {
             val l = it.lowercase()
             l.contains("wechsel") || l.contains("reset") || l.contains("neu")
         }
+        val feedInCol = header.indexOfFirst { isFeedInColumnHeader(it) }
         val remarkCols = header.indices.filter { idx ->
             val l = header[idx].lowercase()
             l.contains("bemerk") || l.contains("notiz") || l.contains("komment") ||
@@ -734,16 +758,16 @@ object MeterFileImporter {
         // Breitformat erkennen (z.B. Datum | Strom | Gas | Wasser | Bemerkung)
         val wideMeterCols = mutableListOf<Pair<Int, String>>()
         header.forEachIndexed { idx, h ->
-            if (idx == dateCol || idx == timeCol || idx == typeCol || idx == resetCol || remarkCols.contains(idx)) return@forEachIndexed
+            if (idx == dateCol || idx == timeCol || idx == typeCol || idx == resetCol || idx == feedInCol || remarkCols.contains(idx)) return@forEachIndexed
             val det = detectMeterTypeFromText(h)
             if (det != null && !h.lowercase().contains("art") && !h.lowercase().contains("nr")) {
                 wideMeterCols += idx to det
             }
         }
-        val isWideFormat = wideMeterCols.size >= 2 || (wideMeterCols.size == 1 && valueCol == -1 && typeCol == -1)
+        val isWideFormat = wideMeterCols.size >= 2 || (wideMeterCols.size == 1 && typeCol == -1 && (valueCol == -1 || valueCol == wideMeterCols.first().first))
 
         if (dateCol == -1) dateCol = 0
-        if (!isWideFormat && valueCol == -1) {
+        if (!isWideFormat && (valueCol == -1 || valueCol == feedInCol)) {
             valueCol = when {
                 typeCol == 1 && firstRow.size >= 3 -> 2
                 dateCol == 0 -> 1
@@ -780,6 +804,9 @@ object MeterFileImporter {
             }.distinctBy { it.lowercase() }
             val resetFlag = (resetCol >= 0 && isTruthyReset(cols.getOrNull(resetCol).orEmpty())) ||
                 remarks.any { it.equals("Zählerwechsel", ignoreCase = true) }
+            val parsedFeedIn = if (feedInCol >= 0) {
+                cols.getOrNull(feedInCol)?.takeIf { it.isNotBlank() }?.let { parseGermanDecimal(it) }?.takeIf { it >= 0.0 }
+            } else null
 
             if (isWideFormat) {
                 var addedAny = false
@@ -796,7 +823,8 @@ object MeterFileImporter {
                             value = parsedVal,
                             remarks = remarks,
                             isMeterReset = resetFlag,
-                            sourceInfo = sheetOrFileHint
+                            sourceInfo = sheetOrFileHint,
+                            feedInValue = if (mType == MeterType.STROM.id) parsedFeedIn else null
                         )
                         addedAny = true
                     }
@@ -821,7 +849,8 @@ object MeterFileImporter {
                     value = parsedVal,
                     remarks = remarks,
                     isMeterReset = resetFlag,
-                    sourceInfo = sheetOrFileHint
+                    sourceInfo = sheetOrFileHint,
+                    feedInValue = if (resolvedType == MeterType.STROM.id) parsedFeedIn else null
                 )
             }
         }
@@ -882,6 +911,13 @@ object MeterFileImporter {
             }
             val noteStr = item.optString("note", "").trim()
             if (noteStr.isNotBlank() && remList.none { it.equals(noteStr, true) }) remList += noteStr
+            val rawFeedIn = when {
+                item.has("feedInValue") && !item.isNull("feedInValue") -> item.optDouble("feedInValue", Double.NaN)
+                item.has("rueckspeisung") && !item.isNull("rueckspeisung") -> parseGermanDecimal(item.optString("rueckspeisung", "")) ?: Double.NaN
+                item.has("einspeisung") && !item.isNull("einspeisung") -> parseGermanDecimal(item.optString("einspeisung", "")) ?: Double.NaN
+                else -> Double.NaN
+            }
+            val feedInVal = if (mType == MeterType.STROM.id && rawFeedIn.isFinite() && rawFeedIn >= 0.0) rawFeedIn else null
             out += ImportCandidateRow(
                 localId = localId++,
                 meterType = mType,
@@ -890,7 +926,9 @@ object MeterFileImporter {
                 value = valNum,
                 remarks = remList,
                 isMeterReset = item.optBoolean("isMeterReset", false) || remList.any { it.equals("Zählerwechsel", true) },
-                sourceInfo = "JSON"
+                sourceInfo = "JSON",
+                feedInValue = feedInVal,
+                plausibilityIgnored = item.optBoolean("plausibilityIgnored", false)
             )
         }
         return MeterImportParseResult(out, skipped, "JSON")

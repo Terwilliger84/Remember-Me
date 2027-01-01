@@ -88,6 +88,7 @@ fun MeterImportDialog(
     var showSkipped by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf("") }
     var onlyIssuesFilter by remember { mutableStateOf(false) }
+    var showIgnoredFilter by remember { mutableStateOf(false) }
     var editingCandidate by remember { mutableStateOf<ImportCandidateRow?>(null) }
 
     var candidateRows by remember { mutableStateOf<List<ImportCandidateRow>>(emptyList()) }
@@ -111,6 +112,8 @@ fun MeterImportDialog(
             if (isDbDup) row.copy(selected = false) else row
         }
         candidateRows = MeterPlausibilityChecker.evaluate(withDupDefaults, existingReadings)
+        showIgnoredFilter = false
+        onlyIssuesFilter = false
         val warnCnt = candidateRows.count { it.issues.any { iss -> iss.severity == PlausibilitySeverity.WARNING } }
         statusMsg = if (candidateRows.isEmpty()) {
             "⚠️ Keine gültigen Zeilen erkannt."
@@ -143,19 +146,17 @@ fun MeterImportDialog(
     val activeList = if (modeTab == "IMPORT") candidateRows else auditRows
     val warnCount = activeList.count { it.issues.any { iss -> iss.severity == PlausibilitySeverity.WARNING } }
     val dupCount = activeList.count { it.issues.any { iss -> iss.kind == PlausibilityKind.DUPLICATE } }
-    val okCount = activeList.count { it.issues.isEmpty() }
+    val ignoredCount = activeList.count { it.plausibilityIgnored }
+    val okCount = activeList.count { it.issues.isEmpty() && !it.plausibilityIgnored }
     val suggestedCount = activeList.count { it.issues.any { iss -> iss.suggestedValue != null } }
     val selectedCount = candidateRows.count { it.selected }
 
-    val displayedRows = remember(activeList, onlyIssuesFilter, modeTab) {
-        if (onlyIssuesFilter || modeTab == "AUDIT") {
-            if (onlyIssuesFilter) {
-                activeList.filter { it.issues.isNotEmpty() }
-            } else {
-                activeList.filter { it.issues.isNotEmpty() }.ifEmpty { emptyList() }
-            }
-        } else {
-            activeList
+    val displayedRows = remember(activeList, onlyIssuesFilter, showIgnoredFilter, modeTab) {
+        when {
+            showIgnoredFilter -> activeList.filter { it.plausibilityIgnored }
+            onlyIssuesFilter -> activeList.filter { it.issues.isNotEmpty() }
+            modeTab == "AUDIT" -> activeList.filter { it.issues.isNotEmpty() }
+            else -> activeList
         }
     }
 
@@ -188,13 +189,21 @@ fun MeterImportDialog(
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ImportPill("📥 Importieren", modeTab == "IMPORT", themeSpec.accent, themeSpec) { modeTab = "IMPORT" }
+                ImportPill("📥 Importieren", modeTab == "IMPORT", themeSpec.accent, themeSpec) {
+                    modeTab = "IMPORT"
+                    showIgnoredFilter = false
+                    onlyIssuesFilter = false
+                }
                 ImportPill(
                     "🔍 Bestand prüfen (${auditRows.count { it.issues.isNotEmpty() }})",
                     modeTab == "AUDIT",
                     themeSpec.accent,
                     themeSpec
-                ) { modeTab = "AUDIT" }
+                ) {
+                    modeTab = "AUDIT"
+                    showIgnoredFilter = false
+                    onlyIssuesFilter = false
+                }
                 Spacer(modifier = Modifier.weight(1f))
                 CompactButton("📤 CSV") {
                     MeterCsvExporter.shareCsvFile(context, existingReadings, configs)
@@ -266,15 +275,24 @@ fun MeterImportDialog(
                     if (detectedFormat.isNotBlank() && modeTab == "IMPORT") {
                         ImportPill(detectedFormat, true, themeSpec.accent, themeSpec) {}
                     }
-                    ImportPill("✅ $okCount OK", !onlyIssuesFilter && modeTab == "IMPORT", themeSpec.treeGreen, themeSpec) {
+                    ImportPill("✅ $okCount OK", !onlyIssuesFilter && !showIgnoredFilter && modeTab == "IMPORT", themeSpec.treeGreen, themeSpec) {
                         onlyIssuesFilter = false
+                        showIgnoredFilter = false
                     }
-                    ImportPill("⚠️ $warnCount Auffällig", onlyIssuesFilter, Color(0xFFD97706), themeSpec) {
+                    ImportPill("⚠️ $warnCount Auffällig", onlyIssuesFilter && !showIgnoredFilter, Color(0xFFD97706), themeSpec) {
+                        showIgnoredFilter = false
                         onlyIssuesFilter = !onlyIssuesFilter
                     }
                     if (dupCount > 0) {
                         ImportPill("ℹ️ $dupCount Duplikat", false, themeSpec.accent, themeSpec) {
+                            showIgnoredFilter = false
                             onlyIssuesFilter = true
+                        }
+                    }
+                    if (ignoredCount > 0) {
+                        ImportPill("🙈 $ignoredCount Ignoriert", showIgnoredFilter, themeSpec.textSecondary, themeSpec) {
+                            onlyIssuesFilter = false
+                            showIgnoredFilter = !showIgnoredFilter
                         }
                     }
                 }
@@ -382,6 +400,9 @@ fun MeterImportDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 val sub = buildList {
+                                    if (mt == MeterType.STROM && row.feedInValue != null) {
+                                        add("☀️ Rückspeisung: ${formatMeterNumberDe(row.feedInValue, 2)} ${cfg.effectiveUnit()}")
+                                    }
                                     if (row.isMeterReset) add("🔄 Zählerwechsel")
                                     if (row.remarks.isNotEmpty()) add(row.remarks.joinToString(" • "))
                                 }.joinToString(" | ")
@@ -390,6 +411,36 @@ fun MeterImportDialog(
                                 }
                             }
                             CompactButton("✏️") { editingCandidate = row }
+                        }
+
+                        if (row.plausibilityIgnored) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(themeSpec.cardSlate, RoundedCornerShape(7.dp))
+                                    .border(1.dp, themeSpec.borderSlate, RoundedCornerShape(7.dp))
+                                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "🙈 Prüfung ignoriert",
+                                    color = themeSpec.textSecondary,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                CompactButton("↩️ Wieder prüfen") {
+                                    if (modeTab == "IMPORT") {
+                                        reevaluateCandidates(candidateRows.map {
+                                            if (it.localId == row.localId) it.copy(plausibilityIgnored = false) else it
+                                        })
+                                    } else {
+                                        existingReadings.find { it.id == row.existingReadingId }?.let { ex ->
+                                            onUpdateExistingReading(ex.copy(plausibilityIgnored = false))
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         row.issues.forEach { issue ->
@@ -407,21 +458,26 @@ fun MeterImportDialog(
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
                                     if (issue.suggestedValue != null && issue.suggestedActionLabel != null) {
                                         CompactButton(issue.suggestedActionLabel) {
                                             if (modeTab == "IMPORT") {
                                                 reevaluateCandidates(candidateRows.map {
-                                                    if (it.localId == row.localId) it.copy(value = issue.suggestedValue, selected = true) else it
+                                                    if (it.localId == row.localId) it.copy(value = issue.suggestedValue, selected = true, plausibilityIgnored = false) else it
                                                 })
                                             } else {
                                                 existingReadings.find { it.id == row.existingReadingId }?.let { ex ->
-                                                    onUpdateExistingReading(ex.copy(value = issue.suggestedValue))
+                                                    onUpdateExistingReading(ex.copy(value = issue.suggestedValue, plausibilityIgnored = false))
                                                 }
                                             }
                                         }
                                     }
-                                    if (issue.kind == PlausibilityKind.BACKWARDS) {
+                                    if (issue.kind == PlausibilityKind.BACKWARDS || issue.kind == PlausibilityKind.SPIKE) {
                                         CompactButton("🔄 Zählerwechsel") {
                                             if (modeTab == "IMPORT") {
                                                 val newRems = (row.remarks + "Zählerwechsel").distinct()
@@ -434,6 +490,26 @@ fun MeterImportDialog(
                                                     onUpdateExistingReading(ex.copy(isMeterReset = true, remarksJson = serializeRemarksJson(newRems)))
                                                 }
                                             }
+                                        }
+                                    }
+                                    CompactButton("🙈 Ignorieren") {
+                                        if (modeTab == "IMPORT") {
+                                            reevaluateCandidates(candidateRows.map {
+                                                if (it.localId == row.localId) it.copy(plausibilityIgnored = true) else it
+                                            })
+                                            statusMsg = "🙈 Hinweis für ${formatMeterDateDe(row.dateIso)} ignoriert."
+                                        } else {
+                                            existingReadings.find { it.id == row.existingReadingId }?.let { ex ->
+                                                onUpdateExistingReading(ex.copy(plausibilityIgnored = true))
+                                                statusMsg = "🙈 Prüfung für ${formatMeterDateDe(ex.dateIso)} ignoriert."
+                                            }
+                                        }
+                                    }
+                                    if (modeTab == "IMPORT" && row.selected) {
+                                        CompactButton("⏭ Weglassen") {
+                                            reevaluateCandidates(candidateRows.map {
+                                                if (it.localId == row.localId) it.copy(selected = false) else it
+                                            })
                                         }
                                     }
                                 }
@@ -477,7 +553,9 @@ fun MeterImportDialog(
                                 timeHm = c.timeHm,
                                 remarksJson = serializeRemarksJson(c.remarks),
                                 isMeterReset = c.isMeterReset || c.remarks.any { it.equals("Zählerwechsel", true) },
-                                createdAtEpochMs = System.currentTimeMillis()
+                                createdAtEpochMs = System.currentTimeMillis(),
+                                feedInValue = if (c.meterType == MeterType.STROM.id) c.feedInValue else null,
+                                plausibilityIgnored = c.plausibilityIgnored
                             )
                         }
                         if (toSave.isNotEmpty()) {
@@ -492,6 +570,7 @@ fun MeterImportDialog(
 
     editingCandidate?.let { editRow ->
         var valInput by remember(editRow.localId) { mutableStateOf(formatInputNumberDe(editRow.value)) }
+        var feedInInput by remember(editRow.localId) { mutableStateOf(editRow.feedInValue?.let { formatInputNumberDe(it) }.orEmpty()) }
         var mTypeInput by remember(editRow.localId) { mutableStateOf(editRow.meterType) }
         var resetInput by remember(editRow.localId) { mutableStateOf(editRow.isMeterReset) }
         Dialog(onDismissRequest = { editingCandidate = null }) {
@@ -519,6 +598,16 @@ fun MeterImportDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (mTypeInput == MeterType.STROM.id) {
+                    OutlinedTextField(
+                        value = feedInInput,
+                        onValueChange = { feedInInput = it },
+                        label = { Text("☀️ Rückspeisung (optional, kWh)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -530,16 +619,31 @@ fun MeterImportDialog(
                     CompactButton("Abbrechen") { editingCandidate = null }
                     CompactButton("✓ OK") {
                         val parsed = parseGermanDecimal(valInput)
+                        val parsedFeedIn = if (mTypeInput == MeterType.STROM.id && feedInInput.isNotBlank()) {
+                            parseGermanDecimal(feedInInput)?.takeIf { it >= 0.0 }
+                        } else null
                         if (parsed != null && parsed >= 0.0) {
                             if (modeTab == "IMPORT") {
                                 reevaluateCandidates(candidateRows.map {
                                     if (it.localId == editRow.localId) {
-                                        it.copy(value = parsed, meterType = mTypeInput, isMeterReset = resetInput)
+                                        it.copy(
+                                            value = parsed,
+                                            meterType = mTypeInput,
+                                            isMeterReset = resetInput,
+                                            feedInValue = parsedFeedIn
+                                        )
                                     } else it
                                 })
                             } else {
                                 existingReadings.find { it.id == editRow.existingReadingId }?.let { ex ->
-                                    onUpdateExistingReading(ex.copy(value = parsed, meterType = mTypeInput, isMeterReset = resetInput))
+                                    onUpdateExistingReading(
+                                        ex.copy(
+                                            value = parsed,
+                                            meterType = mTypeInput,
+                                            isMeterReset = resetInput,
+                                            feedInValue = parsedFeedIn
+                                        )
+                                    )
                                 }
                             }
                         }
